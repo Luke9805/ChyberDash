@@ -221,3 +221,8 @@ __marimo__/
 
 # Streamlit
 .streamlit/secrets.toml
+
+
+# Aggiunti a mano
+data/scans/*/*.xml
+data/scans/*/.*.tmp
