@@ -1,0 +1,19 @@
+services:
+  lab-nginx:
+    image: nginx:1.27-alpine
+
+  scanner-nmap:
+    build: ./scanner-nmap
+    volumes:
+      - ./data:/data
+    depends_on:
+      - lab-nginx
+    profiles: ["tools"]
+  
+  scanner-nikto:
+    build: ./scanner-nikto
+    volumes:
+      - ./data:/data
+    depends_on:
+      - lab-nginx
+    profiles: ["tools"]
