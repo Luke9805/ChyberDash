@@ -17,3 +17,11 @@ services:
     depends_on:
       - lab-nginx
     profiles: ["tools"]
+
+  backend:
+    build: ./backend
+    volumes:
+      - ./data:/data
+    ports:
+      - "127.0.0.1:18000:8000"  # SOLO per i test, poi si toglie
+    restart: unless-stopped
