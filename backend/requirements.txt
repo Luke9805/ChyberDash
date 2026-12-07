@@ -1,2 +1,3 @@
 fastapi==0.115.0 %framework web sul quale si basa il backend%
 uvicorn==0.30.6 %server ASGI per FastAPI%
+httpx==0.27.2
