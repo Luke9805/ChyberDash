@@ -1,0 +1,362 @@
+'use client'
+
+import Link from 'next/link'
+import { usePathname, useRouter, useSearchParams } from 'next/navigation'
+import { type FormEvent, useMemo, useRef, useState } from 'react'
+import { runManualScan } from '@/app/actions'
+import { diffHost } from '@/lib/diff'
+import { formatDateTime, nmapOutput, PROFILE_LABEL, portVersion } from '@/lib/format'
+import { SEVERITY_LABEL } from '@/lib/severity'
+import type { HostOverview, HostScan, Incident, ScanProfile, Snapshot } from '@/lib/types'
+import { Icon } from './icon'
+import { DiffLines, ScoreRing, SeverityPill } from './ui'
+
+type Props = {
+  hosts: HostOverview[]
+  snapshots: Snapshot[]
+  incidents: Incident[]
+}
+
+const STATUS_PILL = { online: 'Online', warning: 'Attenzione', offline: 'Offline' } as const
+
+export function ScanWorkspace({ hosts, snapshots: initialSnapshots, incidents }: Props) {
+  const router = useRouter()
+  const pathname = usePathname()
+  const params = useSearchParams()
+  const inputRef = useRef<HTMLInputElement>(null)
+
+  const [snapshots, setSnapshots] = useState(initialSnapshots)
+  const [target, setTarget] = useState('')
+  const [profile, setProfile] = useState<ScanProfile>('servizi')
+  const [running, setRunning] = useState(false)
+  const [scanError, setScanError] = useState<string | null>(null)
+  const [copied, setCopied] = useState(false)
+  const [terminalOpen, setTerminalOpen] = useState(false)
+  const [terminalTab, setTerminalTab] = useState<'nmap' | 'nikto'>('nmap')
+  const [compareMode, setCompareMode] = useState(false)
+  const [compareIds, setCompareIds] = useState<string[]>([])
+
+  // L'host selezionato vive nell'URL (?host=), così i link da Panoramica e Incident lo aprono direttamente.
+  const selectedIp = hosts.some((host) => host.ip === params.get('host')) ? params.get('host')! : hosts[0].ip
+  const host = hosts.find((item) => item.ip === selectedIp)!
+
+  /** Tutte le scansioni dell'host selezionato, dalla più recente. */
+  const history = useMemo(
+    () => snapshots.flatMap((snapshot) => {
+      const scan = snapshot.hosts.find((item) => item.ip === selectedIp)
+      return scan ? [{ snapshot, scan }] : []
+    }),
+    [snapshots, selectedIp],
+  )
+  const [latest, previous] = history
+  const scan: HostScan = latest.scan
+  const diff = diffHost(previous?.scan, latest.scan)
+
+  const hostIncidents = incidents.filter((incident) => incident.host === selectedIp)
+  const incident = hostIncidents.find((item) => item.status !== 'risolto')
+  const portSeverity = (port: number) => (incident?.ports.includes(port) ? incident.severity : null)
+  const rawNmap = nmapOutput(latest.snapshot, scan, host.hostname)
+  const rawNikto = incident?.rawNikto
+  const output = terminalTab === 'nikto' && rawNikto ? rawNikto : rawNmap
+
+  const hostLastChange = useMemo(() => {
+    for (let i = 0; i < history.length - 1; i++) {
+      if (diffHost(history[i + 1].scan, history[i].scan)) return history[i].snapshot
+    }
+    return null
+  }, [history])
+
+  function selectHost(ip: string) {
+    setCompareIds([])
+    setTerminalTab('nmap')
+    router.replace(`${pathname}?host=${ip}`, { scroll: false })
+  }
+
+  async function onRunScan(event: FormEvent) {
+    event.preventDefault()
+    if (running) return
+    setRunning(true)
+    setScanError(null)
+    const result = await runManualScan(target || selectedIp, profile)
+    setRunning(false)
+    if (!result.ok) {
+      setScanError(result.error)
+      return
+    }
+    setSnapshots((current) => [result.snapshot, ...current])
+    setTarget('')
+    const ip = result.snapshot.hosts[0].ip
+    if (hosts.some((item) => item.ip === ip)) selectHost(ip)
+  }
+
+  async function copyOutput() {
+    await navigator.clipboard?.writeText(output)
+    setCopied(true)
+    window.setTimeout(() => setCopied(false), 1200)
+  }
+
+  function toggleCompare(id: string) {
+    setCompareIds((current) => current.includes(id) ? current.filter((item) => item !== id) : current.length < 2 ? [...current, id] : [current[1], id])
+  }
+
+  function openCompare() {
+    // Di default confronta l'ultimo snapshot con quello precedente all'ultima variazione.
+    if (!compareMode && compareIds.length === 0 && previous) {
+      const changeIndex = hostLastChange ? history.findIndex((item) => item.snapshot.id === hostLastChange.id) : 0
+      const before = history[changeIndex + 1] ?? previous
+      setCompareIds([latest.snapshot.id, before.snapshot.id])
+    }
+    setCompareMode((value) => !value)
+  }
+
+  // Confronto: lo snapshot più vecchio a sinistra, il più recente a destra.
+  const compared = history.filter((item) => compareIds.includes(item.snapshot.id)).reverse()
+  const compareDiff = compared.length === 2 ? diffHost(compared[0].scan, compared[1].scan) : null
+  const compareOpened = compareDiff ? [...compareDiff.added, ...compareDiff.changed.map((change) => change.after)] : []
+
+  return (
+    <section className="workspace">
+      <aside className="sidebar">
+        {compareMode ? (
+          <>
+            <div className="sidebar-head"><p className="eyebrow">Snapshot di {host.hostname ?? host.ip}</p></div>
+            <div className="scan-list">
+              {history.map(({ snapshot, scan: item }, index) => {
+                const changed = history[index + 1] && diffHost(history[index + 1].scan, item)
+                return (
+                  <button key={snapshot.id} onClick={() => toggleCompare(snapshot.id)} className={`scan-item ${compareIds.includes(snapshot.id) ? 'compare-selected' : ''}`}>
+                    <span className="check-box">{compareIds.includes(snapshot.id) ? '✓' : ''}</span>
+                    <span className={`status-dot ${changed ? 'warning' : 'offline'}`} />
+                    <span className="scan-copy">
+                      <strong>{formatDateTime(snapshot.takenAt)}</strong>
+                      <small>{snapshot.id} · {snapshot.kind} · {changed ? 'variazione' : 'invariato'}</small>
+                    </span>
+                  </button>
+                )
+              })}
+            </div>
+          </>
+        ) : (
+          <>
+            <div className="sidebar-head">
+              <p className="eyebrow">Host monitorati</p>
+              <button className="mini-button" onClick={() => { setTarget(''); inputRef.current?.focus() }} aria-label="Nuova scansione manuale"><Icon name="plus" size={16} /></button>
+            </div>
+            <div className="scan-list">
+              {hosts.map((item) => (
+                <button key={item.ip} onClick={() => selectHost(item.ip)} className={`scan-item ${selectedIp === item.ip ? 'active' : ''}`} aria-current={selectedIp === item.ip}>
+                  <span className={`status-dot ${item.maxSeverity ?? item.status}`} />
+                  <span className="scan-copy">
+                    <strong>{item.ip}</strong>
+                    <small>{item.hostname} · {item.status === 'offline' ? 'offline' : `${item.ports.length} porte aperte`}</small>
+                  </span>
+                  <Icon name="chevron" size={15} />
+                </button>
+              ))}
+            </div>
+          </>
+        )}
+        <div className="sidebar-footer">
+          <Icon name="history" size={17} /><span>Snapshot salvati</span><span>{snapshots.length}</span>
+        </div>
+      </aside>
+
+      <div className="content">
+        <div className="intro">
+          <div>
+            <p className="eyebrow">Rilevamento topologia · Nmap</p>
+            <h1>Scansioni</h1>
+            <p>Le scansioni periodiche partono in automatico; qui puoi avviarne una manuale su un host autorizzato.</p>
+          </div>
+          <div className="intro-tools">
+            <button className={`compare-button ${compareMode ? 'active' : ''}`} onClick={openCompare} disabled={!previous}>
+              <Icon name="diff" size={16} /> {compareMode ? 'Chiudi confronto' : 'Confronta snapshot'}
+            </button>
+            <div className="metric"><span>Host online</span><strong>{String(hosts.filter((item) => item.status !== 'offline').length).padStart(2, '0')}</strong><small>su {hosts.length} monitorati</small></div>
+          </div>
+        </div>
+
+        <form className="command-card" onSubmit={onRunScan}>
+          <div className="target-field">
+            <span className="prompt">›</span>
+            <input ref={inputRef} value={target} onChange={(e) => setTarget(e.target.value)} placeholder={`Hostname o indirizzo IP (vuoto = ${selectedIp})`} aria-label="Host da scansionare" />
+            <select value={profile} onChange={(e) => setProfile(e.target.value as ScanProfile)} aria-label="Profilo di scansione">
+              {(Object.keys(PROFILE_LABEL) as ScanProfile[]).map((key) => <option key={key} value={key}>{PROFILE_LABEL[key]}</option>)}
+            </select>
+          </div>
+          <button className="run-button" type="submit" disabled={running}>
+            {running ? <span className="spinner" /> : <Icon name="play" size={17} />} {running ? 'Scansione…' : 'Avvia scansione'}
+          </button>
+        </form>
+        <p className={`command-hint ${scanError ? 'error' : ''}`}>
+          <span>{scanError ?? 'Lo snapshot manuale viene confrontato con il precedente come quelli periodici.'}</span>
+          <span>Solo reti autorizzate</span>
+        </p>
+
+        {compareMode ? (
+          <section className="compare-panel">
+            <div className="section-heading">
+              <div><p className="eyebrow">Confronto tra snapshot · {host.ip}</p><h2>Cosa è cambiato?</h2></div>
+              <span className="selection-count">{compareIds.length}/2 selezionati</span>
+            </div>
+            <div className="compare-grid">
+              {compared.map(({ snapshot, scan: item }, index) => {
+                const other = compared[1 - index]?.scan
+                const delta = index === 1 && other ? item.ports.length - other.ports.length : 0
+                return (
+                  <article className="compare-card" key={snapshot.id}>
+                    <div className="compare-host"><span className={`status-dot ${item.status}`} /><strong>{formatDateTime(snapshot.takenAt)}</strong><small>{snapshot.id} · {snapshot.kind} · {PROFILE_LABEL[snapshot.profile]}</small></div>
+                    <div className="compare-stat"><span>Stato</span><strong>{STATUS_PILL[item.status]}</strong><em className="neutral">{index === 0 ? 'prima' : 'dopo'}</em></div>
+                    <div className="compare-stat"><span>Porte aperte</span><strong>{item.ports.length}</strong><em className={delta < 0 ? 'improved' : delta === 0 ? 'neutral' : ''}>{index === 1 && delta !== 0 ? `${delta > 0 ? '+' : ''}${delta}` : '—'}</em></div>
+                    <div className="compare-stat"><span>Servizi web</span><strong>{item.ports.filter((port) => port.isWeb).length}</strong><em className="neutral">—</em></div>
+                    <div className="compare-stat"><span>Latenza</span><strong>{item.latencyMs === null ? '—' : `${item.latencyMs} ms`}</strong><em className="neutral">—</em></div>
+                  </article>
+                )
+              })}
+              {compared.length < 2 && <div className="compare-empty">Seleziona due snapshot dalla barra laterale.</div>}
+            </div>
+            {compared.length === 2 && (
+              <>
+                <div className="diff-list">
+                  {compareDiff ? <DiffLines diff={compareDiff} /> : <div className="compare-empty">Nessuna differenza tra i due snapshot: in questo caso Nikto e l&apos;LLM non vengono eseguiti.</div>}
+                </div>
+                {compareDiff && (
+                  <p className="panel-note">
+                    {compareOpened.length === 0
+                      ? 'Solo porte chiuse o cambio di stato: lo storico viene aggiornato senza analisi approfondita.'
+                      : compareOpened.some((port) => port.isWeb)
+                        ? `Servizio web coinvolto (porta ${compareOpened.filter((port) => port.isWeb).map((port) => port.port).join(', ')}): la variazione attiva Nikto, poi la correlazione CVE e l'LLM.`
+                        : 'Servizio non web: la variazione passa direttamente alla correlazione CVE e all\'LLM, senza Nikto.'}
+                  </p>
+                )}
+                <div className="diff-legend"><span><b className="text-alta">+</b> aperta</span><span><b className="text-bassa">−</b> chiusa</span><span><b className="text-media">~</b> servizio modificato</span></div>
+              </>
+            )}
+          </section>
+        ) : (
+          <section className="result-card">
+            <header className="result-header">
+              <div className="host-title">
+                <span className="host-icon"><Icon name="server" size={18} /></span>
+                <div>
+                  <div><h2>{host.ip}{host.hostname ? ` · ${host.hostname}` : ''}</h2><span className={`live-pill ${scan.status}`}>{STATUS_PILL[scan.status]}</span></div>
+                  <p>{host.role} · {PROFILE_LABEL[latest.snapshot.profile]} · {scan.latencyMs === null ? 'nessuna risposta' : `${scan.latencyMs} ms di latenza`}</p>
+                </div>
+              </div>
+              <div className="result-actions">
+                <button onClick={copyOutput}><Icon name="copy" size={16} /> {copied ? 'Copiato' : 'Copia output'}</button>
+                {incident && <Link href={`/incident?id=${incident.id}`}><Icon name="alert" size={16} /> {incident.id}</Link>}
+              </div>
+            </header>
+            <div className="summary-row">
+              <div><span>Stato</span><strong className={scan.status === 'online' ? 'good' : scan.status === 'warning' ? 'warn' : 'bad'}>{scan.status === 'offline' ? 'Host non raggiungibile' : 'Host attivo'}</strong></div>
+              <div><span>Porte aperte</span><strong>{scan.ports.length}</strong></div>
+              <div><span>Ultimo snapshot</span><strong>{formatDateTime(latest.snapshot.takenAt)} · {latest.snapshot.kind}</strong></div>
+              <div><span>Ultima variazione</span><strong className={hostLastChange ? 'warn' : ''}>{hostLastChange ? formatDateTime(hostLastChange.takenAt) : 'Nessuna'}</strong></div>
+            </div>
+            <div className="insight-grid">
+              <div className="parsed-results">
+                <div className="section-heading compact">
+                  <div><p className="eyebrow">Servizi rilevati</p><h2>Porte aperte</h2></div>
+                  <span className="results-count">{scan.ports.length} risultati</span>
+                </div>
+                <div className="ports-table">
+                  <div className="port-row table-head"><span>PORTA</span><span>SERVIZIO</span><span>VERSIONE</span><span>RISCHIO</span></div>
+                  {scan.ports.length === 0 && <div className="port-row empty">Nessuna porta: l&apos;host non ha risposto all&apos;ultima scansione.</div>}
+                  {scan.ports.map((port) => {
+                    const isNew = diff?.added.some((item) => item.port === port.port)
+                    const isChanged = diff?.changed.some((item) => item.after.port === port.port)
+                    const niktoChecked = incident?.niktoRun && incident.ports.includes(port.port)
+                    return (
+                      <div className="port-row" key={port.port}>
+                        <span><strong>{port.port}</strong><small>/{port.protocol}</small></span>
+                        <span>
+                          {port.service}<small className="state-label">{port.state}</small>
+                          {isNew && <em className="tag new">nuova</em>}
+                          {isChanged && <em className="tag changed">modificata</em>}
+                          {niktoChecked && <em className="tag nikto">nikto</em>}
+                        </span>
+                        <span className="version">{portVersion(port) || '—'}</span>
+                        <span><SeverityPill level={portSeverity(port.port)} /></span>
+                      </div>
+                    )
+                  })}
+                </div>
+                {diff && (
+                  <>
+                    <p className="eyebrow" style={{ marginTop: 20 }}>Rispetto allo snapshot precedente</p>
+                    <div className="diff-list" style={{ marginTop: 10 }}><DiffLines diff={diff} /></div>
+                  </>
+                )}
+              </div>
+
+              <aside className="security-panel">
+                {incident ? (
+                  <>
+                    <div className="criticality">
+                      <div>
+                        <p className="eyebrow">Punteggio di criticità</p>
+                        <strong className={`text-${incident.severity}`}>{incident.score}<small>/100</small></strong>
+                        <span className={`text-${incident.severity}`}>Rischio {SEVERITY_LABEL[incident.severity].toLowerCase()}</span>
+                      </div>
+                      <ScoreRing score={incident.score} />
+                    </div>
+                    <div className="advice-list">
+                      <p className="eyebrow">Consigli dell&apos;LLM locale</p>
+                      {incident.llm.mitigations.map((item) => (
+                        <article key={item.title}>
+                          <i className={`advice-dot ${item.level}`} />
+                          <div><strong>{item.title}</strong><p>{item.text}</p></div>
+                        </article>
+                      ))}
+                    </div>
+                    <Link className="text-link" href={`/incident?id=${incident.id}`}>Apri il report completo <Icon name="arrow" size={14} /></Link>
+                  </>
+                ) : (
+                  <>
+                    <div className="criticality">
+                      <div>
+                        <p className="eyebrow">Punteggio di criticità</p>
+                        <strong className="text-bassa">—</strong>
+                        <span className="text-bassa">Nessun incident aperto</span>
+                      </div>
+                      <span className="host-icon"><Icon name="shield" size={20} /></span>
+                    </div>
+                    <p className="panel-note">
+                      Nessuna nuova porta o servizio modificato da analizzare: Nikto, la correlazione CVE e l&apos;LLM non vengono eseguiti finché la configurazione dell&apos;host resta invariata.
+                    </p>
+                    {hostIncidents.length > 0 && (
+                      <p className="panel-note">Incident già risolti su questo host: {hostIncidents.map((item) => <Link key={item.id} className="text-link" href={`/incident?id=${item.id}`}>{item.id} </Link>)}</p>
+                    )}
+                  </>
+                )}
+              </aside>
+            </div>
+            <button className="terminal-toggle" onClick={() => setTerminalOpen((value) => !value)} aria-expanded={terminalOpen}>
+              <span><Icon name="terminal" size={15} /> Output grezzo (Nmap{rawNikto ? ' e Nikto' : ''})</span>
+              <span>{terminalOpen ? 'Nascondi' : 'Mostra'} <i className={terminalOpen ? 'rotated' : ''}>⌄</i></span>
+            </button>
+            {terminalOpen && (
+              <div className="terminal-wrap">
+                <div className="terminal-bar">
+                  <span><i className="red" /><i className="amber" /><i className="green" /></span>
+                  <span className="terminal-tabs" role="tablist">
+                    <button role="tab" aria-selected={terminalTab === 'nmap'} className={terminalTab === 'nmap' ? 'active' : ''} onClick={() => setTerminalTab('nmap')}>nmap</button>
+                    <button role="tab" aria-selected={terminalTab === 'nikto'} className={terminalTab === 'nikto' ? 'active' : ''} onClick={() => setTerminalTab('nikto')} disabled={!rawNikto} title={rawNikto ? undefined : 'Nikto non eseguito su questo host'}>nikto</button>
+                  </span>
+                  <span>completato</span>
+                </div>
+                <pre className="terminal-output">
+                  {output.split('\n').map((line, index) => (
+                    <span key={index} className={/\bopen\b/.test(line) ? 'open-line' : line.startsWith('+ /') ? 'warn-line' : line.startsWith('Nmap scan') || line.startsWith('+ Target') ? 'highlight-line' : ''}>{line}{'\n'}</span>
+                  ))}
+                </pre>
+              </div>
+            )}
+          </section>
+        )}
+        <footer className="page-footer"><span>CyberDash v0.1</span><span>Solo per reti autorizzate</span></footer>
+      </div>
+    </section>
+  )
+}

@@ -1,0 +1,45 @@
+import type { HostScan, Port, ScanProfile, Snapshot } from './types'
+
+// Fuso orario fisso: server e browser producono la stessa stringa (niente hydration mismatch).
+const dateTime = new Intl.DateTimeFormat('it-IT', { timeZone: 'Europe/Rome', day: '2-digit', month: '2-digit', hour: '2-digit', minute: '2-digit' })
+const time = new Intl.DateTimeFormat('it-IT', { timeZone: 'Europe/Rome', hour: '2-digit', minute: '2-digit' })
+
+export const formatDateTime = (iso: string) => dateTime.format(new Date(iso)).replace(',', '')
+export const formatTime = (iso: string) => time.format(new Date(iso))
+
+export const PROFILE_LABEL: Record<ScanProfile, string> = {
+  rapida: 'Rapida (-F)',
+  servizi: 'Rilevamento servizi (-sV)',
+  completa: 'Tutte le porte (-p-)',
+}
+
+export const PROFILE_FLAGS: Record<ScanProfile, string> = {
+  rapida: '-F',
+  servizi: '-sV',
+  completa: '-sV -p-',
+}
+
+const pad = (value: string, size: number) => value.padEnd(size, ' ')
+
+export const portVersion = (port: Port) => [port.product, port.version].filter(Boolean).join(' ')
+
+/** Ricostruisce l'output testuale di Nmap per un host (vista "Output grezzo"). */
+export function nmapOutput(snapshot: Snapshot, scan: HostScan, hostname?: string): string {
+  const header = `Starting Nmap 7.95 ( https://nmap.org ) at ${formatDateTime(snapshot.takenAt)}
+Nmap scan report for ${hostname ? `${hostname} (${scan.ip})` : scan.ip}`
+  if (scan.status === 'offline') {
+    return `${header}
+Note: Host seems down. If it is really up, but blocking our ping probes, try -Pn
+
+Nmap done: 1 IP address (0 hosts up) scanned in ${snapshot.durationS.toFixed(2)} seconds`
+  }
+  const rows = scan.ports.map((port) => `${pad(`${port.port}/${port.protocol}`, 10)}${pad(port.state, 9)}${pad(port.service, 14)}${portVersion(port)}`)
+  return `${header}
+Host is up (${((scan.latencyMs ?? 0) / 1000).toFixed(5)}s latency).
+
+PORT      STATE    SERVICE       VERSION
+${rows.join('\n')}
+
+Service detection performed. Please report any incorrect results at https://nmap.org/submit/ .
+Nmap done: 1 IP address (1 host up) scanned in ${snapshot.durationS.toFixed(2)} seconds`
+}

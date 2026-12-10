@@ -1,0 +1,152 @@
+// Modello di dominio di CyberDash.
+// Rispecchia il flusso descritto nella relazione:
+// Nmap periodico → confronto snapshot → Nikto (solo servizi web) → CVE → LLM locale → notifica.
+
+export type HostStatus = 'online' | 'warning' | 'offline'
+export type Severity = 'critica' | 'alta' | 'media' | 'bassa'
+export type IncidentStatus = 'aperto' | 'in analisi' | 'risolto'
+export type ScanKind = 'periodica' | 'manuale'
+export type ScanProfile = 'rapida' | 'servizi' | 'completa'
+
+export type Port = {
+  port: number
+  protocol: 'tcp' | 'udp'
+  state: 'open' | 'filtered'
+  service: string
+  product: string
+  version: string
+  /** Servizio HTTP/HTTPS: abilita la scansione mirata con Nikto (RS-1.4). */
+  isWeb: boolean
+}
+
+export type Host = {
+  ip: string
+  hostname?: string
+  role: string
+}
+
+/** Risultato Nmap per un singolo host all'interno di uno snapshot. */
+export type HostScan = {
+  ip: string
+  status: HostStatus
+  latencyMs: number | null
+  ports: Port[]
+}
+
+/** Fotografia della rete salvata a ogni scansione (RS-1.2). */
+export type Snapshot = {
+  id: string
+  takenAt: string // ISO 8601
+  kind: ScanKind
+  profile: ScanProfile
+  target: string
+  durationS: number
+  hosts: HostScan[]
+}
+
+export type PortChange = { before: Port; after: Port }
+
+export type HostDiff = {
+  ip: string
+  added: Port[]
+  removed: Port[]
+  changed: PortChange[]
+  statusChange?: { before: HostStatus; after: HostStatus }
+}
+
+export type SnapshotDiff = {
+  fromId: string | null
+  toId: string
+  hosts: HostDiff[]
+  hasChanges: boolean
+}
+
+export type NiktoFinding = {
+  id: string
+  port: number
+  path: string
+  description: string
+  reference?: string
+}
+
+export type CveMatch = {
+  cveId: string
+  cvss: number
+  severity: Severity
+  product: string
+  version: string
+  summary: string
+}
+
+export type Mitigation = {
+  level: Severity
+  title: string
+  text: string
+}
+
+/** Report prodotto dal modello locale via Ollama (RS-2.4). */
+export type LlmReport = {
+  model: string
+  generatedAt: string
+  durationS: number
+  riskDescription: string
+  mitigations: Mitigation[]
+}
+
+/** Pacchetto "incident" generato dal backend e valutato dall'LLM (RS-2.3). */
+export type Incident = {
+  id: string
+  createdAt: string
+  snapshotId: string
+  host: string
+  ports: number[]
+  title: string
+  severity: Severity
+  score: number
+  status: IncidentStatus
+  niktoRun: boolean
+  nikto: NiktoFinding[]
+  rawNikto?: string
+  cves: CveMatch[]
+  llm: LlmReport
+  notified: boolean
+}
+
+export type StageName = 'Nmap' | 'Confronto' | 'Nikto' | 'CVE' | 'LLM' | 'Notifica'
+export type StageStatus = 'ok' | 'saltata' | 'in corso' | 'errore'
+
+export type PipelineStage = {
+  name: StageName
+  status: StageStatus
+  note: string
+}
+
+export type PipelineRun = {
+  snapshotId: string
+  stages: PipelineStage[]
+}
+
+export type NotifyChannel = 'email' | 'telegram' | 'webhook'
+
+export type Settings = {
+  intervalMin: number
+  targetSubnets: string[]
+  notifyThreshold: Severity
+  notifyChannel: NotifyChannel
+  notifyTarget: string
+  ollamaModel: string
+  retentionDays: number
+}
+
+export type EngineStatus = {
+  container: string
+  status: 'attivo' | 'in attesa' | 'arrestato'
+  detail: string
+}
+
+/** Vista sintetica di un host nell'ultimo snapshot. */
+export type HostOverview = Host & HostScan & {
+  lastSeen: string
+  openIncidents: number
+  maxSeverity: Severity | null
+}

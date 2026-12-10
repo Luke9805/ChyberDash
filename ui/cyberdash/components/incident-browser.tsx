@@ -1,0 +1,202 @@
+'use client'
+
+import Link from 'next/link'
+import { usePathname, useRouter, useSearchParams } from 'next/navigation'
+import { useState } from 'react'
+import { formatDateTime } from '@/lib/format'
+import { SEVERITY_LABEL, SEVERITY_ORDER, severityRank } from '@/lib/severity'
+import type { HostDiff, Incident, IncidentStatus, PipelineRun, Severity } from '@/lib/types'
+import { Icon } from './icon'
+import { DiffLines, PipelineStrip, ScoreRing, SeverityPill } from './ui'
+
+export type IncidentContext = { diff: HostDiff | null; pipeline: PipelineRun }
+
+type Props = {
+  incidents: Incident[]
+  context: Record<string, IncidentContext>
+}
+
+const STATUSES: IncidentStatus[] = ['aperto', 'in analisi', 'risolto']
+
+function reportText(incident: Incident): string {
+  return [
+    `${incident.id} — ${incident.title}`,
+    `Host: ${incident.host} · porte ${incident.ports.join(', ')} · gravità ${SEVERITY_LABEL[incident.severity]} (${incident.score}/100)`,
+    '',
+    incident.llm.riskDescription,
+    '',
+    'CVE:',
+    ...(incident.cves.length ? incident.cves.map((cve) => `- ${cve.cveId} (CVSS ${cve.cvss}) ${cve.product} ${cve.version}: ${cve.summary}`) : ['- nessuna']),
+    '',
+    'Azioni consigliate:',
+    ...incident.llm.mitigations.map((item, index) => `${index + 1}. [${SEVERITY_LABEL[item.level]}] ${item.title}: ${item.text}`),
+  ].join('\n')
+}
+
+export function IncidentBrowser({ incidents, context }: Props) {
+  const router = useRouter()
+  const pathname = usePathname()
+  const params = useSearchParams()
+  const [statusOverride, setStatusOverride] = useState<Record<string, IncidentStatus>>({})
+  const [severityFilter, setSeverityFilter] = useState<Severity | 'tutte'>('tutte')
+  const [showResolved, setShowResolved] = useState(true)
+  const [copied, setCopied] = useState(false)
+
+  const withStatus = incidents.map((incident) => ({ ...incident, status: statusOverride[incident.id] ?? incident.status }))
+  const sorted = [...withStatus].sort((a, b) => Number(a.status === 'risolto') - Number(b.status === 'risolto') || severityRank(b.severity) - severityRank(a.severity))
+  const visible = sorted.filter((incident) => (severityFilter === 'tutte' || incident.severity === severityFilter) && (showResolved || incident.status !== 'risolto'))
+
+  const selectedId = params.get('id')
+  const incident = withStatus.find((item) => item.id === selectedId) ?? visible[0] ?? sorted[0]
+  const ctx = incident ? context[incident.id] : undefined
+
+  function select(id: string) {
+    router.replace(`${pathname}?id=${id}`, { scroll: false })
+  }
+
+  async function copyReport() {
+    if (!incident) return
+    await navigator.clipboard?.writeText(reportText(incident))
+    setCopied(true)
+    window.setTimeout(() => setCopied(false), 1200)
+  }
+
+  return (
+    <section className="workspace">
+      <aside className="sidebar">
+        <div className="sidebar-head"><p className="eyebrow">Incident</p></div>
+        <div className="sidebar-filters">
+          {(['tutte', ...[...SEVERITY_ORDER].reverse()] as const).map((level) => (
+            <button key={level} className={`filter-chip ${severityFilter === level ? 'active' : ''}`} onClick={() => setSeverityFilter(level)}>
+              {level === 'tutte' ? 'Tutte' : SEVERITY_LABEL[level]}
+            </button>
+          ))}
+          <button className={`filter-chip ${showResolved ? '' : 'active'}`} onClick={() => setShowResolved((value) => !value)}>
+            {showResolved ? 'Nascondi risolti' : 'Mostra risolti'}
+          </button>
+        </div>
+        <div className="scan-list">
+          {visible.length === 0 && <p className="popover-empty">Nessun incident con questi filtri.</p>}
+          {visible.map((item) => (
+            <button key={item.id} onClick={() => select(item.id)} className={`scan-item incident-item ${incident?.id === item.id ? 'active' : ''}`}>
+              <span className={`status-dot ${item.status === 'risolto' ? 'offline' : item.severity}`} />
+              <span className="scan-copy">
+                <strong>{item.id} · {item.host}</strong>
+                <small>{item.title}</small>
+                <small>{SEVERITY_LABEL[item.severity]} · {item.status} · {formatDateTime(item.createdAt)}</small>
+              </span>
+            </button>
+          ))}
+        </div>
+        <div className="sidebar-footer">
+          <Icon name="alert" size={17} /><span>Aperti</span><span>{withStatus.filter((item) => item.status !== 'risolto').length}</span>
+        </div>
+      </aside>
+
+      <div className="content">
+        {!incident ? (
+          <div className="compare-empty">Nessun incident registrato.</div>
+        ) : (
+          <>
+            <div className="intro">
+              <div>
+                <p className="eyebrow">Incident {incident.id} · {formatDateTime(incident.createdAt)}</p>
+                <h1>{incident.title}</h1>
+                <p>Host <b>{incident.host}</b> · porta {incident.ports.join(', ')} · snapshot {incident.snapshotId} · {incident.notified ? 'notifica inviata' : 'sotto la soglia di notifica'}</p>
+              </div>
+              <div className="intro-tools">
+                <ScoreRing score={incident.score} large />
+              </div>
+            </div>
+
+            <section className="result-card" style={{ marginTop: 0 }}>
+              <header className="result-header">
+                <div className="host-title">
+                  <span className={`host-icon ${incident.status === 'risolto' ? '' : 'danger'}`}><Icon name={incident.status === 'risolto' ? 'shield' : 'alert'} size={18} /></span>
+                  <div>
+                    <div><h2>{incident.id}</h2><SeverityPill level={incident.severity} /><span className={`live-pill ${incident.status === 'risolto' ? '' : 'warning'}`}>{incident.status}</span></div>
+                    <p>Punteggio {incident.score}/100 · {incident.cves.length} CVE · {incident.niktoRun ? `${incident.nikto.length} rilievi Nikto` : 'Nikto non eseguito (servizio non web)'}</p>
+                  </div>
+                </div>
+                <div className="result-actions">
+                  <button onClick={copyReport}><Icon name="copy" size={16} /> {copied ? 'Copiato' : 'Copia report'}</button>
+                  <Link href={`/scansioni?host=${incident.host}`}><Icon name="server" size={16} /> Host</Link>
+                  <select
+                    aria-label="Stato dell'incident"
+                    value={incident.status}
+                    onChange={(event) => setStatusOverride((current) => ({ ...current, [incident.id]: event.target.value as IncidentStatus }))}
+                    style={{ height: 31, color: '#c6d1cc', background: '#121715', border: '1px solid #29312d', borderRadius: 6, padding: '0 8px', fontSize: 11 }}
+                  >
+                    {STATUSES.map((status) => <option key={status} value={status}>Stato: {status}</option>)}
+                  </select>
+                </div>
+              </header>
+
+              <div className="detail-section">
+                <div className="section-heading"><div><p className="eyebrow">Valutazione dell&apos;LLM locale</p><h2>Cosa fare</h2></div></div>
+                <div className="llm-box">
+                  {incident.llm.riskDescription}
+                  <div className="llm-meta">
+                    <span><Icon name="cpu" size={12} /> {incident.llm.model}</span>
+                    <span>inferenza {incident.llm.durationS.toFixed(1)} s</span>
+                    <span>generato {formatDateTime(incident.llm.generatedAt)}</span>
+                  </div>
+                </div>
+                <ol className="steps" style={{ marginTop: 14 }}>
+                  {incident.llm.mitigations.map((item) => (
+                    <li key={item.title}>
+                      <div><strong>{item.title}</strong><p>{item.text}</p></div>
+                      <SeverityPill level={item.level} />
+                    </li>
+                  ))}
+                </ol>
+              </div>
+
+              <div className="detail-section">
+                <div className="section-heading"><div><p className="eyebrow">Correlazione con il database CVE</p><h2>Quanto è grave</h2></div><span className="results-count">{incident.cves.length} CVE</span></div>
+                <div className="ports-table">
+                  <div className="port-row cve-row table-head"><span>CVE</span><span>CVSS</span><span>DESCRIZIONE</span><span>GRAVITÀ</span></div>
+                  {incident.cves.length === 0 && <div className="port-row empty">Nessuna CVE nota per le versioni rilevate: la valutazione si basa sulla configurazione del servizio.</div>}
+                  {incident.cves.map((cve) => (
+                    <div className="port-row cve-row" key={cve.cveId}>
+                      <span><strong>{cve.cveId}</strong></span>
+                      <span><strong className={`text-${cve.severity}`}>{cve.cvss.toFixed(1)}</strong></span>
+                      <span>{cve.summary}<br /><small>{cve.product} {cve.version}</small></span>
+                      <span><SeverityPill level={cve.severity} /></span>
+                    </div>
+                  ))}
+                </div>
+
+                {incident.niktoRun && (
+                  <>
+                    <h3 style={{ marginTop: 22 }}>Rilievi Nikto</h3>
+                    <div className="ports-table">
+                      <div className="port-row nikto-row table-head"><span>PORTA</span><span>PERCORSO</span><span>DESCRIZIONE</span><span>RIF.</span></div>
+                      {incident.nikto.map((finding) => (
+                        <div className="port-row nikto-row" key={finding.id}>
+                          <span><strong>{finding.port}</strong></span>
+                          <span className="version">{finding.path}</span>
+                          <span>{finding.description}</span>
+                          <span className="version">{finding.reference ?? '—'}</span>
+                        </div>
+                      ))}
+                    </div>
+                  </>
+                )}
+              </div>
+
+              {ctx && (
+                <div className="detail-section">
+                  <div className="section-heading"><div><p className="eyebrow">Origine · snapshot {incident.snapshotId}</p><h2>Cosa è successo</h2></div></div>
+                  {ctx.diff && <div className="diff-list" style={{ marginTop: 0, marginBottom: 16 }}><DiffLines diff={ctx.diff} showHost /></div>}
+                  <PipelineStrip run={ctx.pipeline} />
+                </div>
+              )}
+            </section>
+          </>
+        )}
+        <footer className="page-footer"><span>Report generati in locale tramite Ollama</span><span>Verifica sempre i suggerimenti prima di applicarli</span></footer>
+      </div>
+    </section>
+  )
+}
