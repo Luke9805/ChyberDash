@@ -29,6 +29,20 @@ mkdir -p "$JOBS/done" "$JOBS/failed" "$OUT" "$STATUS"
 
 log() { echo "$(date -u +%Y-%m-%dT%H:%M:%SZ) [nmap] $*"; }
 
+# Ripresa dopo un riavvio (RNF-6): un job rimasto "in corso" quando il container è stato fermato
+# torna in coda, e si buttano gli output temporanei lasciati a metà.
+recover() {
+  for running in "$JOBS"/*.running; do
+    [ -e "$running" ] || break
+    mv "$running" "${running%.running}.json" && log "job $(basename "$running" .running) rimesso in coda dopo un riavvio"
+  done
+  rm -f "$OUT"/.*.tmp
+}
+
+# docker stop manda SIGTERM al PID 1: si esce subito invece di aspettare i 10 s del SIGKILL.
+# Comandi lunghi e attese girano in background con "wait", che il segnale interrompe.
+trap 'log "arresto richiesto"; exit 0' TERM INT
+
 # Profilo → opzioni fisse.
 flags_for() {
   case "$1" in
@@ -65,7 +79,8 @@ run_nmap() {
   tmp="$OUT/.$1.tmp"
   # Bersagli e opzioni vanno divisi sugli spazi: sono già stati validati.
   # shellcheck disable=SC2046,SC2086
-  if nmap $(flags_for "$2") -oX "$tmp" $3 >/dev/null 2>"$STATUS/nmap-last-error.log"; then
+  nmap $(flags_for "$2") -oX "$tmp" $3 >/dev/null 2>"$STATUS/nmap-last-error.log" &
+  if wait $!; then
     mv "$tmp" "$OUT/$1"
     return 0
   fi
@@ -98,6 +113,7 @@ process_jobs() {
 next=0
 last_config=""
 waiting_logged=""
+recover
 log "avviato: configurazione in $CONFIG, job in $JOBS"
 
 while :; do
@@ -140,5 +156,6 @@ while :; do
   fi
 
   heartbeat "in attesa" "$next"
-  sleep "$POLL"
+  sleep "$POLL" &
+  wait $!
 done

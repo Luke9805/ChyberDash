@@ -28,6 +28,20 @@ mkdir -p "$JOBS/done" "$JOBS/failed" "$OUT" "$STATUS"
 
 log() { echo "$(date -u +%Y-%m-%dT%H:%M:%SZ) [nikto] $*"; }
 
+# Ripresa dopo un riavvio (RNF-6): un job rimasto "in corso" quando il container è stato fermato
+# torna in coda, e si buttano gli output temporanei lasciati a metà.
+recover() {
+  for running in "$JOBS"/*.running; do
+    [ -e "$running" ] || break
+    mv "$running" "${running%.running}.json" && log "job $(basename "$running" .running) rimesso in coda dopo un riavvio"
+  done
+  rm -f "$OUT"/.*.tmp
+}
+
+# docker stop manda SIGTERM al PID 1: si esce subito invece di aspettare i 10 s del SIGKILL.
+# Comandi lunghi e attese girano in background con "wait", che il segnale interrompe.
+trap 'log "arresto richiesto"; exit 0' TERM INT
+
 heartbeat() {
   printf '{"state":"%s","updated":%s}\n' "$1" "$(date +%s)" >"$STATUS/.nikto.json.tmp" &&
     mv "$STATUS/.nikto.json.tmp" "$STATUS/nikto.json"
@@ -59,7 +73,8 @@ run_job() {
   heartbeat "scansione $host:$port"
   log "job $id: $host:$port ($ssl_flag)"
   nikto.pl -h "$host" -p "$port" "$ssl_flag" -maxtime "${MAXTIME}s" -nointeractive \
-    -Format xml -output "$tmp" >/dev/null 2>"$STATUS/nikto-last-error.log"
+    -Format xml -output "$tmp" >/dev/null 2>"$STATUS/nikto-last-error.log" &
+  wait $!
   # Il codice di uscita di Nikto non è affidabile: conta che l'XML sia completo.
   if grep -q '</niktoscan>' "$tmp" 2>/dev/null; then
     mv "$tmp" "$OUT/$id.xml"
@@ -69,6 +84,7 @@ run_job() {
   return 1
 }
 
+recover
 log "avviato: job in $JOBS"
 while :; do
   for job in "$JOBS"/*.json; do
@@ -86,5 +102,6 @@ while :; do
     fi
   done
   heartbeat "in attesa"
-  sleep "$POLL"
+  sleep "$POLL" &
+  wait $!
 done
