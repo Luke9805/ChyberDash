@@ -231,3 +231,6 @@ data/**
 !data/**/
 !data/scans/incoming/.gitkeep
 !data/scans/nikto/.gitkeep
+
+# Risultati locali della prova end-to-end (quelli ufficiali stanno in docs/)
+e2e/risultati*.json

@@ -10,6 +10,19 @@ services:
   lab-nginx:
     image: nginx:1.27-alpine
 
+  # Laboratorio della prova end-to-end (profilo e2e, vedi e2e/README.md): servizi volutamente vecchi
+  # che compaiono "nuovi" sulla rete degli scanner. Solo sulla rete default, nessuna porta pubblicata.
+  lab-web-vecchio:
+    image: nginx:1.19-alpine # nginx 1.19.10: CVE-2021-23017 (servizio web → Nikto + CVE)
+    profiles: ["e2e"]
+  lab-db:
+    # Servizio non web → niente Nikto, correlazione CVE diretta (RS-1.4). La 5432 è tra le 1000 porte
+    # che Nmap controlla di default (la 6379 di redis, per esempio, no).
+    image: postgres:12-alpine
+    profiles: ["e2e"]
+    environment:
+      POSTGRES_PASSWORD: solo-laboratorio-e2e
+
   # Scanner sempre attivi (RS-1.1, RNF-6): leggono la coda su file in ./data (vedi backend/app/jobqueue.py).
   # Senza sottoreti autorizzate nelle impostazioni non scansionano nulla.
   # Restano utilizzabili anche a mano: docker compose run --rm scanner-nmap -sV -oX ... <bersaglio>

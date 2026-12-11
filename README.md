@@ -156,6 +156,10 @@ docker run --rm -v "$PWD":/repo:ro -w /repo/backend python:3.12-slim sh -c \
 `tests/test_contract.py` controlla che i campi delle API coincidano con quelli della dashboard:
 se si rinomina un campo da una sola parte, il test fallisce indicando quale.
 
+Prova **end-to-end** sullo stack avviato, con le misure dei requisiti (RNF-1, RNF-2, RNF-5, RNF-6, RNF-10):
+`python3 e2e/scenario.py`. Istruzioni in [e2e/README.md](e2e/README.md), risultati in
+[docs/verifica-requisiti.md](docs/verifica-requisiti.md).
+
 ### Dalla scansione alle decisioni
 | File | Ruolo |
 |---|---|
@@ -453,7 +457,7 @@ docker compose down -v     # ATTENZIONE: cancella anche i volumi, modelli compre
 | Backend: `no such column` o `no such table` dopo un aggiornamento | Le colonne nuove si aggiungono da sole al riavvio del backend; se nel log c'è "colonna ... non aggiunta", cancellare `data/cyberdash.db*` (si perde lo storico) |
 | Notifica "Server SMTP non configurato" | `SMTP_HOST` vuoto nel `.env`: impostarlo e riavviare il backend (`docker compose up -d backend`) |
 | Notifica "non raggiungibile" | Nome o porta del server SMTP errati, oppure server spento; con Mailpit: `docker compose --profile test up -d mailpit` |
-| `docker kill scanner-nmap` e il container resta fermo | Comportamento di Docker: `kill` e `stop` contano come arresto manuale e `unless-stopped` non riavvia. Il riavvio automatico scatta quando il processo termina da solo o va in crash |
+| `docker kill scanner-nmap` e il container resta fermo | Comportamento di Docker: `kill` e `stop` contano come arresto manuale e `unless-stopped` non riavvia. Il riavvio automatico scatta quando il processo termina da solo o va in crash (per simularlo: vedi `e2e/README.md`). Una scansione interrotta riparte da sola al riavvio dello scanner |
 | Notifica "Credenziali SMTP rifiutate" | `SMTP_USER`/`SMTP_PASSWORD` errati; con Gmail e simili serve una password per le app |
 | Notifica "Non inviata: l'incident ha più di 24 h" | L'incident era in attesa di configurazione da troppo tempo: per gli avvisi vecchi fa fede la dashboard |
 | Login: "Nome utente o password errati" al primo avvio | Utente non creato: nel log del backend cercare `nessun utente` o `amministratore non creato` (password sotto i 12 caratteri). Correggere il `.env` e riavviare, oppure `python -m app.auth create-user` |
