@@ -6,6 +6,7 @@ from contextlib import asynccontextmanager, suppress
 import httpx
 from fastapi import FastAPI
 
+from .cve.db import init_cve_db, make_cve_engine
 from .db import engine, init_db
 from .jobqueue import DATA_DIR
 from .watcher import QueueWatcher
@@ -21,12 +22,15 @@ OLLAMA_MODEL = os.environ.get("OLLAMA_MODEL", "qwen3.5:9b")
 async def lifespan(_app: FastAPI):
     # Crea le tabelle mancanti e le impostazioni di default al primo avvio.
     init_db()
+    cve_engine = make_cve_engine()
+    init_cve_db(cve_engine)  # vuoto finché non si esegue python -m app.cve.update
     # Il watcher legge la coda su file degli scanner; WATCHER_ENABLED=0 lo disattiva (test, sviluppo).
     task = None
     if os.environ.get("WATCHER_ENABLED", "1") != "0":
         watcher = QueueWatcher(
             engine,
             DATA_DIR,
+            cve_engine=cve_engine,
             nikto_timeout_s=float(os.environ.get("NIKTO_TIMEOUT_S", "1800")),
         )
         task = asyncio.create_task(watcher.run_forever(float(os.environ.get("WATCHER_INTERVAL_S", "5"))))

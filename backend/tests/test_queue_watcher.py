@@ -128,14 +128,14 @@ def test_lab_scenario_through_the_queue(engine, data, watcher):
     job = data / "jobs" / "nikto" / f"{run.name}.json"
     assert json.loads(job.read_text()) == {"host": "172.30.99.10", "port": 8080, "ssl": False}
 
-    # 3. Lo scanner consegna l'XML di Nikto: rilievi salvati, incident pronto per le CVE.
+    # 3. Lo scanner consegna l'XML di Nikto: rilievi salvati; senza database CVE si passa subito all'LLM.
     (data / "scans" / "nikto").mkdir(parents=True)
     shutil.copy(FIXTURES / "nikto-8080.xml", data / "scans" / "nikto" / f"{run.name}.xml")
     report = watcher.run_once()
     assert report.nikto_done == [run.name]
     with Session(engine) as session:
         incident = session.get(models.Incident, incident.id)
-        assert incident.stage == "cve" and incident.nikto_run
+        assert incident.stage == "llm" and incident.nikto_run
         assert len(incident.nikto) == 4 and {finding.port for finding in incident.nikto} == {8080}
         assert incident.raw_nikto.startswith("+ Target: 172.30.99.10:8080")
         assert incident.nikto_runs[0].state == "completato"
@@ -157,7 +157,7 @@ def test_new_non_web_service_goes_straight_to_cve(engine, data, watcher):
     report = watcher.run_once()
     with Session(engine) as session:
         incident = session.get(models.Incident, report.incidents[0])
-        assert incident.stage == "cve" and not incident.nikto_run
+        assert incident.stage == "llm" and not incident.nikto_run
     assert nikto_runs(engine) == []
     assert not (data / "jobs" / "nikto").exists()
 
@@ -220,7 +220,7 @@ def test_failed_nikto_job_lets_the_incident_continue(engine, data, watcher):
     assert report.nikto_failed == [run.name]
     with Session(engine) as session:
         incident = session.get(models.Incident, run.incident_id)
-        assert incident.stage == "cve" and not incident.nikto_run
+        assert incident.stage == "llm" and not incident.nikto_run
         assert incident.nikto_runs[0].state == "fallito"
     assert not watcher.run_once()  # già registrato: non si ripete
 
@@ -237,7 +237,7 @@ def test_nikto_timeout(engine, data, watcher):
     with Session(engine) as session:
         stored = session.get(models.NiktoRun, run.id)
         assert stored.state == "fallito" and "30 min" in stored.error
-        assert stored.incident.stage == "cve"
+        assert stored.incident.stage == "llm"
 
     # L'XML arrivato in ritardo viene archiviato senza toccare l'incident.
     (data / "scans" / "nikto").mkdir(parents=True)

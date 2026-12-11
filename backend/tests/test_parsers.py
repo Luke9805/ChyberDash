@@ -119,3 +119,14 @@ def test_nikto_invalid_files():
         parse_nikto_xml(b"<niktoscan><scandetails targetport='80'>")  # troncato
     with pytest.raises(NiktoParseError):
         parse_nikto_xml(b"<niktoscan><scandetails targetip='1.2.3.4' targetport='80'></scandetails></niktoscan>")  # niente <statistics>
+
+
+def test_application_cpe_is_preferred_over_os_cpe():
+    # Alcuni servizi hanno più CPE; per la correlazione CVE serve quello dell'applicazione (Fase 4).
+    xml = (FIXTURES / "nmap-changed.xml").read_text().replace(
+        'conf="10"><cpe>cpe:/a:igor_sysoev:nginx:1.27.5</cpe></service></port>\n</ports>',
+        'conf="10"><cpe>cpe:/o:linux:linux_kernel</cpe><cpe>cpe:/a:igor_sysoev:nginx:1.27.5</cpe></service></port>\n</ports>',
+    )
+    assert "cpe:/o:linux:linux_kernel" in xml
+    host = next(host for host in parse_nmap_xml(xml).hosts if host.ip == "172.30.99.10")
+    assert {port.cpe for port in host.ports} == {"cpe:/a:igor_sysoev:nginx:1.27.5"}

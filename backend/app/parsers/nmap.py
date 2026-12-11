@@ -88,7 +88,9 @@ def _parse_port(node) -> PortInfo | None:
         return None
     service = node.find("service")
     get = (lambda key: service.get(key, "")) if service is not None else (lambda key: "")
-    cpe = service.find("cpe") if service is not None else None
+    # Un servizio può avere più CPE (applicazione e sistema operativo): per le CVE serve quello dell'applicazione.
+    cpes = [node.text.strip() for node in service.findall("cpe") if node.text] if service is not None else []
+    cpe = next((value for value in cpes if value.startswith("cpe:/a:")), cpes[0] if cpes else None)
     return PortInfo(
         port=int(node.get("portid")),
         protocol=node.get("protocol", "tcp"),
@@ -96,7 +98,7 @@ def _parse_port(node) -> PortInfo | None:
         service=get("name"),
         product=get("product"),
         version=get("version"),
-        cpe=cpe.text.strip() if cpe is not None and cpe.text else None,
+        cpe=cpe,
         tunnel=get("tunnel") or None,
     )
 

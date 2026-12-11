@@ -5,7 +5,8 @@ A ogni giro il watcher:
 2. importa gli XML di Nmap completi (snapshot + confronto + regole della pipeline)
    e, se ci sono servizi nuovi, apre gli incident e scrive i job per Nikto;
 3. importa gli XML di Nikto e i job falliti, e chiude le attese troppo lunghe;
-4. fa avanzare gli incident che non aspettano più Nikto alla fase "cve" (Fase 4).
+4. fa avanzare gli incident che non aspettano più Nikto alla fase "cve";
+5. correla i servizi degli incident in fase "cve" con il database CVE offline e li passa alla fase "llm".
 
 Gli XML importati finiscono in scans/archive/, quelli illeggibili in scans/failed/.
 """
@@ -24,6 +25,8 @@ from sqlalchemy.engine import Engine
 from sqlmodel import Session, col, select
 
 from . import jobqueue, models
+from .cve.db import cve_count
+from .cve.match import correlate_incident
 from .models import utcnow
 from .parsers.nikto import NiktoParseError, parse_nikto_xml
 from .parsers.nmap import IncompleteScanError, NmapParseError, parse_nmap_xml
@@ -44,9 +47,10 @@ class TickReport:
     nikto_done: list[str] = field(default_factory=list)
     nikto_failed: list[str] = field(default_factory=list)
     rejected: list[str] = field(default_factory=list)  # file spostati in scans/failed
+    cves: dict[int, int] = field(default_factory=dict)  # incident → CVE trovate
 
     def __bool__(self) -> bool:
-        return any((self.snapshots, self.incidents, self.nikto_done, self.nikto_failed, self.rejected))
+        return any((self.snapshots, self.incidents, self.nikto_done, self.nikto_failed, self.rejected, self.cves))
 
 
 def kind_and_profile(filename: str) -> tuple[str, str]:
@@ -83,11 +87,14 @@ class QueueWatcher:
         engine: Engine,
         data_dir: Path = jobqueue.DATA_DIR,
         *,
+        cve_engine: Engine | None = None,
         incomplete_grace_s: float = 600,
         nikto_timeout_s: float = 1800,
     ):
         self.engine = engine
         self.data = data_dir
+        self.cve_engine = cve_engine  # None o database vuoto: si prosegue senza CVE
+        self._warned_empty_cve_db = False
         # Un XML di Nmap ancora incompleto dopo questo tempo è considerato rotto.
         self.incomplete_grace_s = incomplete_grace_s
         # Oltre questo tempo senza risposta da scanner-nikto si prosegue senza Nikto.
@@ -125,6 +132,7 @@ class QueueWatcher:
         self._collect_failed_nikto(report)
         self._expire_nikto(report)
         self._advance_incidents()
+        self._correlate_cves(report)
         return report
 
     async def run_forever(self, interval_s: float = 5) -> None:
@@ -287,4 +295,22 @@ class QueueWatcher:
             for incident in waiting:
                 if all(run.state != "in coda" for run in incident.nikto_runs):
                     incident.stage = "cve"
+            session.commit()
+
+    def _correlate_cves(self, report: TickReport) -> None:
+        with Session(self.engine) as session:
+            waiting = session.exec(select(models.Incident).where(models.Incident.stage == "cve")).all()
+            if not waiting:
+                return
+            available = self.cve_engine is not None and cve_count(self.cve_engine) > 0
+            if not available and not self._warned_empty_cve_db:
+                log.warning("database CVE vuoto: gli incident proseguono senza CVE (python -m app.cve.update)")
+                self._warned_empty_cve_db = True
+            if available:
+                self._warned_empty_cve_db = False
+                with self.cve_engine.connect() as connection:
+                    for incident in waiting:
+                        report.cves[incident.id] = correlate_incident(session, connection, incident)
+            for incident in waiting:
+                incident.stage = "llm"
             session.commit()
