@@ -7,6 +7,7 @@ Flusso: XML di Nmap → parsers.nmap → save_scan() → (snapshot salvato, vari
 import ipaddress
 from collections.abc import Iterable
 
+from sqlalchemy import and_, func
 from sqlmodel import Session, col, select
 
 from . import models
@@ -37,15 +38,26 @@ def _networks(targets: Iterable[str]) -> list[ipaddress.IPv4Network | ipaddress.
 
 
 def latest_scans_before(session: Session, ips: Iterable[str], taken_at) -> dict[str, models.HostScan]:
-    """Per ogni IP, la scansione più recente precedente a `taken_at` (da qualunque snapshot)."""
+    """Per ogni IP, la scansione più recente precedente a `taken_at` (da qualunque snapshot).
+
+    Una sottoquery trova la data più recente per IP: non si carica tutto lo storico
+    (con 90 giorni di conservazione sarebbero migliaia di righe per host).
+    """
     ips = list(set(ips))
     if not ips:
         return {}
+    newest = (
+        select(models.HostScan.ip, func.max(models.Snapshot.taken_at).label("taken_at"))
+        .join(models.Snapshot)
+        .where(col(models.HostScan.ip).in_(ips), models.Snapshot.taken_at < taken_at)
+        .group_by(models.HostScan.ip)
+        .subquery()
+    )
     rows = session.exec(
         select(models.HostScan)
         .join(models.Snapshot)
-        .where(col(models.HostScan.ip).in_(ips), models.Snapshot.taken_at < taken_at)
-        .order_by(col(models.Snapshot.taken_at).desc())
+        .join(newest, and_(models.HostScan.ip == newest.c.ip, models.Snapshot.taken_at == newest.c.taken_at))
+        .order_by(col(models.HostScan.id).desc())
     ).all()
     latest: dict[str, models.HostScan] = {}
     for row in rows:

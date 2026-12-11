@@ -64,6 +64,9 @@ def make_cve_engine(url: str = CVE_DATABASE_URL) -> Engine:
     return create_engine(url, connect_args=connect_args)
 
 
+cve_engine = make_cve_engine()
+
+
 def init_cve_db(engine: Engine) -> None:
     metadata.create_all(engine)
 

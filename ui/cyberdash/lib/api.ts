@@ -14,7 +14,10 @@ export type HistoryEntry = {
   snapshot: Snapshot
   diff: SnapshotDiff
   pipeline: PipelineRun
+  /** L'incident più grave dello snapshot. */
   incident?: Incident
+  /** Tutti gli incident dello snapshot (uno per host con servizi nuovi), forniti dal backend. */
+  incidents?: Incident[]
 }
 
 export async function getSettings(): Promise<Settings> {

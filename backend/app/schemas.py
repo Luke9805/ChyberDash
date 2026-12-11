@@ -184,3 +184,92 @@ class SettingsSchema(ApiModel):
             except ValueError as error:
                 raise ValueError(f"Sottorete non valida: {subnet!r}. Usa la notazione CIDR, ad es. 192.168.1.0/24.") from error
         return normalized
+
+
+# ───────────── Viste composte per la dashboard ─────────────
+
+class HostOverviewOut(ApiModel):
+    """HostOverview della dashboard: Host + ultima HostScan + riepilogo degli incident."""
+
+    ip: str
+    hostname: Optional[str] = None
+    role: str
+    status: HostStatus
+    latency_ms: Optional[float] = None
+    ports: list[PortOut]
+    last_seen: UtcDatetime
+    open_incidents: int
+    max_severity: Optional[Severity] = None
+
+
+class HostRoleIn(ApiModel):
+    role: str = Field(max_length=80)
+
+
+class PortChangeOut(ApiModel):
+    before: PortOut
+    after: PortOut
+
+
+class StatusChangeOut(ApiModel):
+    before: HostStatus
+    after: HostStatus
+
+
+class HostDiffOut(ApiModel):
+    ip: str
+    added: list[PortOut]
+    removed: list[PortOut]
+    changed: list[PortChangeOut]
+    status_change: Optional[StatusChangeOut] = None
+
+
+class SnapshotDiffOut(ApiModel):
+    from_id: Optional[str] = None
+    to_id: str
+    hosts: list[HostDiffOut]
+    has_changes: bool
+
+
+StageName = Literal["Nmap", "Confronto", "Nikto", "CVE", "LLM", "Notifica"]
+StageStatus = Literal["ok", "saltata", "in corso", "errore"]
+
+
+class PipelineStageOut(ApiModel):
+    name: StageName
+    status: StageStatus
+    note: str
+
+
+class PipelineRunOut(ApiModel):
+    snapshot_id: str
+    stages: list[PipelineStageOut]
+
+
+class HistoryEntryOut(ApiModel):
+    snapshot: SnapshotOut
+    diff: SnapshotDiffOut
+    pipeline: PipelineRunOut
+    incident: Optional[IncidentOut] = None  # il più grave dello snapshot (compatibile con la UI attuale)
+    incidents: list[IncidentOut]  # tutti gli incident completati dello snapshot (uno per host)
+
+
+class EngineStatusOut(ApiModel):
+    container: str
+    status: Literal["attivo", "in attesa", "arrestato"]
+    detail: str
+
+
+# ───────────── Scansione manuale ─────────────
+
+class ScanRequestIn(ApiModel):
+    target: str = Field(min_length=1, max_length=100)
+    profile: ScanProfile = "servizi"
+
+
+class ScanJobOut(ApiModel):
+    id: str
+    target: str
+    profile: ScanProfile
+    status: Literal["in coda", "in corso", "completata", "fallita"]
+    snapshot_id: Optional[str] = None  # disponibile quando la scansione è stata importata
