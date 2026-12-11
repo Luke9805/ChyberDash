@@ -77,6 +77,7 @@ class Port(SQLModel, table=True):
     product: str = ""
     version: str = ""
     cpe: Optional[str] = None  # usato per la correlazione CVE (Fase 4)
+    tunnel: Optional[str] = None  # "ssl" se c'è TLS davanti al servizio: decide -ssl/-nossl per Nikto
     is_web: bool = False  # HTTP/HTTPS: abilita Nikto (RS-1.4)
 
     host_scan: Optional[HostScan] = Relationship(back_populates="ports")
