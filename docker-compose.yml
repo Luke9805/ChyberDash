@@ -52,6 +52,7 @@ services:
       OLLAMA_MODEL: ${OLLAMA_MODEL:-qwen3.5:9b}
       WATCHER_INTERVAL_S: ${WATCHER_INTERVAL_S:-5}
       NIKTO_TIMEOUT_S: ${NIKTO_TIMEOUT_S:-1800}
+      RETENTION_INTERVAL_S: ${RETENTION_INTERVAL_S:-3600}
       OLLAMA_TIMEOUT_S: ${OLLAMA_TIMEOUT_S:-180}
       # Accesso alla dashboard (RS-3.1): primo amministratore e chiave dei token.
       ADMIN_USER: ${ADMIN_USER:-}

@@ -32,6 +32,9 @@ def _sqlite_pragmas(dbapi_connection, _record) -> None:
         cursor = dbapi_connection.cursor()
         cursor.execute("PRAGMA foreign_keys=ON")
         cursor.execute("PRAGMA journal_mode=WAL")  # letture della dashboard non bloccate dalle scritture
+        # I dati cancellati dalla conservazione (retention.py) vengono sovrascritti con zeri,
+        # invece di restare leggibili nelle pagine libere del file (RNF-10).
+        cursor.execute("PRAGMA secure_delete=ON")
         cursor.close()
 
 

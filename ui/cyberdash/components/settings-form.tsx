@@ -142,7 +142,7 @@ export function SettingsForm({ initial }: { initial: Settings }) {
                 <input type="number" min={1} max={90} value={values.retentionDays} onChange={(e) => set('retentionDays', Number(e.target.value))} />
                 <select value="giorni" disabled aria-label="Unità"><option value="giorni">giorni</option></select>
               </div>
-              {errors.retentionDays ? <small className="error">{errors.retentionDays}</small> : <small>Al massimo 90 giorni. Si conservano solo metadati tecnici (IP, porte, versioni), mai il traffico degli utenti.</small>}
+              {errors.retentionDays ? <small className="error">{errors.retentionDays}</small> : <small>Al massimo 90 giorni; i dati più vecchi si cancellano entro un&apos;ora. Si conservano solo metadati tecnici (IP, porte, versioni), mai il traffico degli utenti.</small>}
             </label>
           </div>
         </section>

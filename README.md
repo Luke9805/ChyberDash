@@ -48,6 +48,7 @@ Variabili principali (`.env` non va su git):
 | `NIKTO_MAXTIME` | `600` | Durata massima di una scansione Nikto (secondi) |
 | `NIKTO_TIMEOUT_S` | `1800` | Dopo questo tempo senza risposta da `scanner-nikto`, l'incident prosegue senza Nikto |
 | `WATCHER_INTERVAL_S` | `5` | Ogni quanto il backend controlla gli XML in arrivo |
+| `RETENTION_INTERVAL_S` | `3600` | Ogni quanto il backend cancella i dati più vecchi di `retentionDays` (vedi [Conservazione dei dati](#conservazione-dei-dati-rnf-10)) |
 | `ADMIN_USER`, `ADMIN_PASSWORD` | vuote (`admin` nel `.env.example`) | Primo amministratore, creato al primo avvio se non esiste nessun utente (password di almeno 12 caratteri) |
 | `AUTH_SECRET` | vuota | Chiave dei token (almeno 32 caratteri). Vuota: il backend ne genera una in `data/auth/secret.key` |
 | `AUTH_TOKEN_HOURS` | `8` | Durata di una sessione |
@@ -365,6 +366,30 @@ docker compose up -d backend        # rilegge il .env
 ```
 Nella dashboard: Impostazioni → destinatario (es. `admin@example.org`) → **Prova**. Le email compaiono su
 <http://127.0.0.1:8025>. Gli incident sopra soglia arrivano lì da soli.
+
+## Conservazione dei dati (RNF-10)
+Il backend cancella da solo i dati più vecchi di **`retentionDays`** (Impostazioni, al massimo 90 giorni).
+Lo fa all'avvio e poi ogni `RETENTION_INTERVAL_S` (default: 1 ora), quindi un valore abbassato si applica
+entro un'ora. Il codice è in `backend/app/retention.py`.
+
+| Cosa | Quando si cancella |
+|---|---|
+| Snapshot, con host, porte e incident collegati (rilievi Nikto, CVE, report dell'LLM) | Snapshot più vecchio del limite; se un suo incident è ancora in analisi, si aspetta la fine |
+| Host dell'inventario | Non visto online da più del limite |
+| `scans/archive/`, `scans/failed/`, `scans/nikto/`, `jobs/*/done/`, `jobs/*/failed/` | File modificato prima del limite |
+| `scans/incoming/`, job in coda, impostazioni, utenti, database CVE | Mai: sono lavoro in attesa o configurazione, non storico della rete |
+
+- **Cancellazione effettiva:** SQLite è aperto con `PRAGMA secure_delete=ON`, quindi le righe cancellate vengono
+  sovrascritte con zeri invece di restare leggibili nel file `cyberdash.db`. Prova fatta: con il pragma disattivato,
+  i testi degli snapshot cancellati si ritrovano ancora nel file.
+- **Dopo una lunga pausa:** se per più di `retentionDays` non ci sono state scansioni, lo storico è vuoto e la
+  scansione successiva diventa la nuova baseline. Un host che ricompare dopo più del limite è trattato come nuovo.
+
+A mano, per vedere cosa verrebbe cancellato o per anticipare la pulizia:
+```bash
+docker compose exec backend python -m app.retention --dry-run   # conta soltanto
+docker compose exec backend python -m app.retention
+```
 
 ## 4. Modulo IA (Ollama)
 Scarica il modello (una sola volta, circa 6,6 GB; resta nel volume Docker `ollama-data`). Il container `ollama` non ha

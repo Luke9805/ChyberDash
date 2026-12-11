@@ -15,6 +15,7 @@ from .db import engine, init_db
 from .jobqueue import DATA_DIR
 from .llm import LlmWorker, OllamaClient
 from .notify import Notifier
+from .retention import RetentionWorker
 from .watcher import QueueWatcher
 
 logging.basicConfig(level=logging.INFO, format="%(asctime)s %(levelname)s %(name)s: %(message)s")
@@ -45,6 +46,9 @@ async def lifespan(_app: FastAPI):
         tasks.append(asyncio.create_task(llm_worker.run_forever()))
         # Notifiche email sopra soglia (RS-3.3), anch'esse in un task separato.
         tasks.append(asyncio.create_task(Notifier(engine, get_mailer()).run_forever()))
+        # Conservazione dei dati (RNF-10): all'avvio e poi ogni ora cancella ciò che supera retentionDays.
+        retention = RetentionWorker(engine, DATA_DIR)
+        tasks.append(asyncio.create_task(retention.run_forever(float(os.environ.get("RETENTION_INTERVAL_S", "3600")))))
     yield
     for task in tasks:
         task.cancel()
