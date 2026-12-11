@@ -1,0 +1,11 @@
+# Contesto della build Docker: niente dipendenze, build o segreti locali.
+node_modules
+.next
+.env*
+*.tsbuildinfo
+npm-debug.log*
+.git
+Dockerfile
+.dockerignore
+README.md
+AGENTS.md

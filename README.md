@@ -3,10 +3,9 @@
 Sistema containerizzato (Docker Compose) per rilevare variazioni nella rete e analizzarne le vulnerabilità:
 Nmap scansiona periodicamente, Nikto approfondisce i servizi web variati, un LLM locale (Ollama) spiega i risultati.
  
-> **Stato attuale: prototipo.** La pipeline del backend è completa: scansione periodica (Nmap), confronto tra
-> snapshot, Nikto mirato sui servizi web nuovi, correlazione con un database CVE offline, punteggio e valutazione
-> dell'LLM locale, con le API REST per la dashboard. Notifiche, login e collegamento della dashboard alle API sono
-> ancora da realizzare.
+> **Stato attuale: prototipo funzionante.** Scansione periodica (Nmap), confronto tra snapshot, Nikto mirato sui
+> servizi web nuovi, correlazione con un database CVE offline, punteggio e valutazione dell'LLM locale, notifiche
+> email sopra soglia e dashboard con login, tutto in container. Restano conservazione dei dati, test finali e relazione.
  
 > Usare solo su reti e bersagli propri o per cui si ha l'autorizzazione.
  
@@ -17,8 +16,10 @@ Nmap scansiona periodicamente, Nikto approfondisce i servizi web variati, un LLM
 | `lab-nginx` | `nginx:1.27-alpine` | Bersaglio di laboratorio per i test |
 | `scanner-nmap` | build da `scanner-nmap/` | Scansione periodica delle sottoreti autorizzate e scansioni manuali, output XML |
 | `scanner-nikto` | build da `scanner-nikto/` | Nikto solo sui servizi web indicati dal backend, output XML |
-| `backend` | build da `backend/` | API FastAPI, database, orchestratore della pipeline (porta esposta solo in locale, per i test) |
-| `ollama` | `ollama/ollama` | LLM locale, raggiungibile solo dalla rete interna Docker |
+| `backend` | build da `backend/` | API FastAPI, database, orchestratore della pipeline. Nessuna porta pubblicata |
+| `ollama` | `ollama/ollama:0.40.21` | LLM locale, solo sulla rete interna: **nessun accesso a Internet** |
+| `dashboard` | build da `ui/cyberdash/` | Interfaccia web (Next.js) su <http://127.0.0.1:3000>: l'unico punto di accesso |
+| `ollama-pull` | `ollama/ollama:0.40.21` | Su richiesta (profilo `tools`): scarica un modello nel volume di Ollama e termina |
 | `mailpit` | `axllent/mailpit:v1.35.0` | Solo per i test (profilo `test`): server SMTP finto che raccoglie le notifiche, interfaccia su <http://127.0.0.1:8025> |
  
 Gli scanner partono con `docker compose up` e restano attivi: comunicano col backend tramite file nel volume
@@ -38,7 +39,10 @@ Variabili principali (`.env` non va su git):
  
 | Variabile | Default | Significato |
 |---|---|---|
-| `BACKEND_PORT` | `18000` | Porta del backend **sul tuo PC** (dentro il container è sempre 8000) |
+| `DASHBOARD_PORT` | `3000` | Porta della dashboard **sul tuo PC** (solo su 127.0.0.1) |
+| `SCAN_SUBNET` | `172.30.77.0/24` | Sottorete della rete Docker degli scanner e del laboratorio (cambiarla se è in conflitto con la LAN) |
+| `BACKEND_PORT` | `18000` | Porta delle API sul tuo PC, **solo** con `docker-compose.debug.yml` (vedi passo 3) |
+| `COOKIE_SECURE` | `false` | `true` se la dashboard è servita in HTTPS (dietro un proxy) |
 | `OLLAMA_MODEL` | `qwen3.5:9b` | Modello iniziale (poi modificabile dalle impostazioni) |
 | `OLLAMA_TIMEOUT_S` | `180` | Attesa massima di una risposta di Ollama |
 | `NIKTO_MAXTIME` | `600` | Durata massima di una scansione Nikto (secondi) |
@@ -53,15 +57,44 @@ Variabili principali (`.env` non va su git):
 | `NOTIFY_FROM` | `CyberDash <cyberdash@localhost>` | Mittente delle email |
 | `DASHBOARD_URL` | `http://127.0.0.1:3000` | Indirizzo della dashboard usato nei link delle email |
  
-Se la porta è occupata (su Windows alcune porte sono riservate: `netsh interface ipv4 show excludedportrange protocol=tcp`),
-cambia `BACKEND_PORT` nel tuo `.env`.
+Se una porta è occupata (su Windows alcune porte sono riservate: `netsh interface ipv4 show excludedportrange protocol=tcp`),
+cambia `DASHBOARD_PORT` (o `BACKEND_PORT`) nel tuo `.env`.
  
 ## Avvio rapido
 ```bash
+cp .env.example .env                 # impostare almeno ADMIN_PASSWORD (12+ caratteri)
 docker compose up -d --build
+docker compose run --rm ollama-pull  # una sola volta: scarica il modello di OLLAMA_MODEL (circa 6,6 GB)
 docker compose ps
 ```
-`ollama` deve risultare `healthy` e `backend` `Up`. Il modello **non viene scaricato in automatico** (vedi sotto).
+`ollama`, `backend` e `dashboard` devono risultare `healthy`. Poi:
+1. aprire <http://127.0.0.1:3000> ed entrare con `ADMIN_USER` / `ADMIN_PASSWORD`;
+2. in **Impostazioni** autorizzare una sottorete: per il laboratorio `172.30.77.0/24` (la rete degli scanner, con `lab-nginx`);
+3. la prima scansione parte subito; la Panoramica si riempie in pochi secondi.
+
+## Reti e isolamento (RNF-5)
+| Rete | Servizi | Accesso a Internet | Perché |
+|---|---|---|---|
+| `default` (`SCAN_SUBNET`) | scanner-nmap, scanner-nikto, lab-nginx | sì, tramite NAT | gli scanner devono raggiungere la rete da monitorare |
+| `interna` (`internal: true`) | backend, ollama, dashboard | **no** | dati e LLM restano isolati |
+| `uscita` | backend (e mailpit, ollama-pull) | sì | feed CVE di NVD e server SMTP delle notifiche |
+| `web` | dashboard | sì | serve a pubblicare la porta 3000 (una rete `internal` non può pubblicarne) |
+
+- Gli scanner **non raggiungono** backend né Ollama: comunicano solo tramite file in `./data`, e accettano solo
+  bersagli e profili, mai opzioni.
+- Ollama non ha accesso a Internet: il modello non può inviare dati all'esterno. I modelli si scaricano con il servizio
+  `ollama-pull`, che usa lo stesso volume e poi termina (`docker compose exec ollama ollama pull` qui non funziona).
+- L'unica porta pubblicata è quella della dashboard, solo su `127.0.0.1`. Il traffico in uscita del backend è limitato
+  al download dei feed CVE (comando manuale) e alle email verso il server SMTP configurato.
+
+**Scansionare la LAN reale.** Dalla rete Docker, Nmap raggiunge la LAN attraverso il NAT. Non c'è rilevamento ARP né
+indirizzo MAC, e alcuni host (o firewall) rispondono in modo diverso. Su **Linux** gli scanner possono usare la rete
+dell'host:
+```bash
+docker compose -f docker-compose.yml -f docker-compose.hostnet.yml up -d
+```
+Su Windows e macOS (Docker Desktop) `network_mode: host` non dà accesso alla LAN reale: lì resta la rete Docker
+con il NAT (limite rispetto a RNF-7, da citare nella relazione).
  
 ## 1. Scansione Nmap (a mano)
 ```bash
@@ -81,7 +114,12 @@ L'XML di Nmap lanciato a mano in `data/scans/incoming/` viene importato dal back
 quello di Nikto resta dov'è (il backend importa solo i propri job `nikto-*.xml`).
  
 ## 3. Backend
-Tutte le API tranne `/health` richiedono il login (vedi [Accesso](#accesso-alla-dashboard-e-alle-api)). Per i test da terminale:
+Nella configurazione normale le API non sono raggiungibili dal PC: le usa solo la dashboard. Per provarle da terminale
+(o per avviare la dashboard con `npm run dev`) si aggiunge `docker-compose.debug.yml`, che le pubblica su `127.0.0.1:18000`:
+```bash
+docker compose -f docker-compose.yml -f docker-compose.debug.yml up -d
+```
+Tutte le API tranne `/health` richiedono il login (vedi [Accesso](#accesso-alla-dashboard-e-alle-api)):
 ```bash
 curl localhost:18000/health        # {"status":"ok"}, senza login
 TOKEN=$(curl -s localhost:18000/auth/login -H 'content-type: application/json' \
@@ -90,7 +128,7 @@ AUTH="Authorization: Bearer $TOKEN"
 curl -H "$AUTH" localhost:18000/engine        # stato di scanner, backend, Ollama e database
 curl -H "$AUTH" localhost:18000/scans/files   # XML in attesa, archiviati e scartati
 ```
-Documentazione interattiva di tutte le API: <http://localhost:18000/docs> (vedi [API per la dashboard](#api-per-la-dashboard)).
+Documentazione interattiva di tutte le API (con il file di debug): <http://localhost:18000/docs> (vedi [API per la dashboard](#api-per-la-dashboard)).
  
 ## Database e test del backend
 Il backend salva snapshot, incident e impostazioni in **SQLite**, nel file `data/cyberdash.db` (volume condiviso, non versionato).
@@ -158,11 +196,10 @@ caratteri di shell. Il backend accetta scansioni manuali solo su IP o reti CIDR 
 dashboard oppure con l'API (il corpo contiene tutte le impostazioni, come in `GET /settings`):
 ```bash
 curl -X PUT localhost:18000/settings -H "$AUTH" -H 'content-type: application/json' -d '{"intervalMin": 30,
-  "targetSubnets": ["172.18.0.0/16"], "notifyThreshold": "alta", "notifyChannel": "email",
+  "targetSubnets": ["172.30.77.0/24"], "notifyThreshold": "alta", "notifyChannel": "email",
   "notifyTarget": "admin@example.org", "ollamaModel": "qwen3.5:9b", "retentionDays": 90}'
 ```
-Per il laboratorio basta la rete del compose, che contiene `lab-nginx`:
-`docker network inspect chyberdash_default --format '{{(index .IPAM.Config 0).Subnet}}'`.
+Per il laboratorio basta la rete degli scanner, che contiene `lab-nginx`: `172.30.77.0/24` (o il valore di `SCAN_SUBNET`).
 Il backend riscrive subito `data/config/scan.json` e lo scanner parte (`docker compose logs -f scanner-nmap`).
 `scan.json` non va modificato a mano: il backend lo riallinea sempre alle impostazioni.
 
@@ -215,10 +252,11 @@ pagina non può leggere. `proxy.ts` manda al login chi non ha il cookie; ogni pa
 comunque la sessione col backend (`/auth/me`). Il cookie non ha il flag `Secure` perché la dashboard è servita in HTTP
 su `127.0.0.1`: dietro un proxy HTTPS impostare `COOKIE_SECURE=true`.
 
-Avviare la dashboard in sviluppo (finché non ha un container, Fase 10), con il backend acceso:
+La dashboard gira nel container `dashboard` (<http://127.0.0.1:3000>). Per svilupparla con il ricaricamento automatico,
+con le API pubblicate dal file di debug (passo 3):
 ```bash
 cd ui/cyberdash && npm install
-CYBERDASH_API_URL=http://127.0.0.1:18000 npm run dev    # http://localhost:3000 → login
+CYBERDASH_API_URL=http://127.0.0.1:18000 npm run dev    # http://localhost:3000 (fermare prima il container o cambiare porta)
 ```
 Se il backend è spento, il login mostra "Il backend non risponde" e le pagine una schermata d'errore con **Riprova**.
 
@@ -324,14 +362,16 @@ Nella dashboard: Impostazioni → destinatario (es. `admin@example.org`) → **P
 <http://127.0.0.1:8025>. Gli incident sopra soglia arrivano lì da soli.
 
 ## 4. Modulo IA (Ollama)
-Scarica il modello (una sola volta, circa 6,6 GB; resta nel volume Docker `ollama-data`):
+Scarica il modello (una sola volta, circa 6,6 GB; resta nel volume Docker `ollama-data`). Il container `ollama` non ha
+accesso a Internet, quindi il download lo fa il servizio `ollama-pull`, che usa lo stesso volume:
 ```bash
-docker compose exec ollama ollama pull qwen3.5:9b
+docker compose run --rm ollama-pull               # il modello di OLLAMA_MODEL
+docker compose run --rm ollama-pull qwen3:8b      # un altro modello
 ```
 Controlla che il backend raggiunga Ollama e prova l'endpoint:
 ```bash
 docker compose exec backend python -c "import httpx; print(httpx.get('http://ollama:11434').text)"   # "Ollama is running"
-curl -H "$AUTH" localhost:18000/ai/test     # $AUTH: vedi il passo 3
+curl -H "$AUTH" localhost:18000/ai/test     # con docker-compose.debug.yml; $AUTH: vedi il passo 3
 ```
 `/ai/test` usa un prompt fisso (non legge ancora gli scan) e risponde in circa 30 s su CPU.
 La prima richiesta è più lenta perché il modello va caricato in memoria.
@@ -358,8 +398,8 @@ docker compose down -v     # ATTENZIONE: cancella anche i volumi, modelli compre
 ## Note
 - **GPU**: di default Ollama gira su CPU. L'uso della GPU NVIDIA richiede il NVIDIA Container Toolkit e una configurazione dedicata,
   da tenere in un file compose separato (non nel principale, altrimenti il container non parte su macchine senza NVIDIA).
-- **Rete**: Ollama non pubblica porte. Il backend lo raggiunge per nome (`http://ollama:11434`) sulla rete interna del compose.
-  La porta pubblicata del backend serve solo per i test e va tolta nella versione finale.
+- **Rete**: vedi [Reti e isolamento](#reti-e-isolamento-rnf-5). Ollama e il backend non pubblicano porte; il backend
+  raggiunge Ollama per nome (`http://ollama:11434`) sulla rete `interna`.
 - **Nikto**: il pacchetto Alpine si chiama `nikto.pl`, ed è stato necessario correggere il percorso del DTD in `/etc/nikto.conf`
   (già fatto nel Dockerfile). L'XML di Nikto 2.1.6 non contiene codici CVE: per il matching si usa il CPE di Nmap.
  
@@ -371,7 +411,11 @@ docker compose down -v     # ATTENZIONE: cancella anche i volumi, modelli compre
 | Nmap: `could not locate nse_main.lua` | Manca il pacchetto `nmap-scripts` nel Dockerfile |
 | Nikto: `executable file not found` | L'ENTRYPOINT deve essere `nikto.pl` |
 | Nikto: `ERROR: reading DTD` | Immagine senza la correzione del percorso DTD: ricostruire `scanner-nikto` |
-| `ports are not available ... forbidden by its access permissions` (Windows) | Porta riservata da Windows: cambiare `BACKEND_PORT` |
+| `ports are not available ... forbidden by its access permissions` (Windows) | Porta riservata da Windows: cambiare `DASHBOARD_PORT` (o `BACKEND_PORT`) |
+| `address already in use` sulla porta 3000 | Un'altra applicazione (es. `npm run dev`) usa la porta: fermarla o impostare `DASHBOARD_PORT` |
+| `Pool overlaps with other one on this address space` | La sottorete degli scanner coincide con un'altra rete: cambiare `SCAN_SUBNET` nel `.env` |
+| `ollama pull` dentro il container `ollama`: errore di rete | Voluto: Ollama non ha accesso a Internet. Usare `docker compose run --rm ollama-pull <modello>` |
+| `curl localhost:18000` non risponde | Le API non sono più pubblicate: aggiungere `-f docker-compose.debug.yml` (passo 3) |
 | `/scans` risponde liste vuote | Gli XML non sono nel volume: rigenerarli con i passi 1 e 2 (non sono su git) |
 | `scanner-nmap` scrive "nessuna sottorete autorizzata" | Default sicuro: autorizzare una sottorete (vedi sopra) |
 | Un job finisce in `data/jobs/*/failed/` | Bersaglio o profilo non validi, oppure scansione fallita: vedi `data/status/*-last-error.log` |
@@ -389,7 +433,7 @@ docker compose down -v     # ATTENZIONE: cancella anche i volumi, modelli compre
 | Scansione manuale ferma su "in coda" | `scanner-nmap` non è in esecuzione o sta facendo una scansione lunga: `docker compose logs scanner-nmap` |
 | Le API rispondono `401 Accesso richiesto` | Manca l'header `Authorization: Bearer <token>` (vedi il passo 3) |
 | `401 Sessione scaduta` / `non più valida` | Token scaduto o password cambiata: rifare il login |
-| `/ai/test`: errore 404 da Ollama | Modello non scaricato o nome diverso: `ollama list` e `ollama pull` |
+| `/ai/test`: errore 404 da Ollama | Modello non scaricato o nome diverso: `docker compose exec ollama ollama list` e `docker compose run --rm ollama-pull` |
 | `/ai/test`: `ReadTimeout` | Modello lento o in caricamento: attendere e riprovare |
 | File in `data/` di proprietà root (Linux) | `sudo chown -R $USER data` |
 | Avviso `buildx plugin not found` | Solo un avviso, si può ignorare |

@@ -1,0 +1,11 @@
+# Solo Linux: scanner sulla rete dell'host invece che dietro il NAT di Docker.
+#   docker compose -f docker-compose.yml -f docker-compose.hostnet.yml up -d
+# Con la rete di Docker Nmap raggiunge la LAN, ma tramite NAT: niente rilevamento ARP né indirizzi MAC,
+# e i risultati sugli host della LAN sono meno precisi. Con network_mode: host gli scanner vedono le
+# interfacce della macchina. Su Docker Desktop (Windows, macOS) "host" non dà accesso alla LAN reale.
+# Gli scanner comunicano col backend solo tramite ./data, quindi non serve nessun'altra rete.
+services:
+  scanner-nmap:
+    network_mode: host
+  scanner-nikto:
+    network_mode: host

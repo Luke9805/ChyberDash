@@ -1,3 +1,11 @@
+# Reti (RNF-5): ogni servizio vede solo ciò che gli serve.
+#   default  rete di scansione (SCAN_SUBNET, default 172.30.77.0/24): scanner e bersaglio di laboratorio. Gli scanner raggiungono la rete
+#            da monitorare tramite il NAT di Docker; con il backend comunicano solo via file in ./data.
+#   interna  senza accesso a Internet (internal: true): backend, ollama, dashboard.
+#   uscita   traffico in uscita del backend: feed CVE di NVD e server SMTP delle notifiche.
+#   web      pubblica la dashboard su 127.0.0.1 (una rete internal non può pubblicare porte).
+# Unica porta pubblicata: la dashboard su 127.0.0.1:3000. Per i test delle API: docker-compose.debug.yml.
+
 services:
   lab-nginx:
     image: nginx:1.27-alpine
@@ -57,12 +65,11 @@ services:
       SMTP_USER: ${SMTP_USER:-}
       SMTP_PASSWORD: ${SMTP_PASSWORD:-}
       NOTIFY_FROM: ${NOTIFY_FROM:-CyberDash <cyberdash@localhost>}
-      DASHBOARD_URL: ${DASHBOARD_URL:-http://127.0.0.1:3000}
+      DASHBOARD_URL: ${DASHBOARD_URL:-http://127.0.0.1:${DASHBOARD_PORT:-3000}}
     depends_on:
       ollama:
         condition: service_healthy
-    ports:
-      - "127.0.0.1:${BACKEND_PORT:-18000}:8000"
+    networks: [interna, uscita]
     restart: unless-stopped
     healthcheck:
       test: ["CMD", "python", "-c", "import urllib.request; urllib.request.urlopen('http://127.0.0.1:8000/health', timeout=3)"]
@@ -70,16 +77,47 @@ services:
       timeout: 5s
       retries: 3
 
-
+  # LLM locale (RNF-4): solo sulla rete interna, senza accesso a Internet. I modelli si scaricano
+  # con il servizio ollama-pull qui sotto, che usa lo stesso volume.
   ollama:
-    image: ollama/ollama:latest   # solo per i primi test: poi fissate un tag preciso
+    image: ollama/ollama:0.40.21
     volumes:
       - ollama-data:/root/.ollama
+    networks: [interna]
     healthcheck:
       test: ["CMD", "ollama", "list"]
       interval: 10s
       timeout: 5s
       retries: 5
+    restart: unless-stopped
+
+  # Scarica un modello nel volume di ollama, poi termina:
+  #   docker compose run --rm ollama-pull               (il modello di OLLAMA_MODEL)
+  #   docker compose run --rm ollama-pull qwen3:8b      (un altro modello)
+  ollama-pull:
+    image: ollama/ollama:0.40.21
+    profiles: ["tools"]
+    volumes:
+      - ollama-data:/root/.ollama
+    networks: [uscita]
+    entrypoint:
+      - /bin/sh
+      - -c
+      - 'ollama serve >/dev/null 2>&1 & until ollama list >/dev/null 2>&1; do sleep 1; done; ollama pull "$$0"'
+    command: ["${OLLAMA_MODEL:-qwen3.5:9b}"]
+
+  # Dashboard (RS-3.2): l'unico servizio raggiungibile dal browser. Parla col backend sulla rete interna.
+  dashboard:
+    build: ./ui/cyberdash
+    environment:
+      CYBERDASH_API_URL: http://backend:8000
+      COOKIE_SECURE: ${COOKIE_SECURE:-false}
+    depends_on:
+      backend:
+        condition: service_healthy
+    ports:
+      - "127.0.0.1:${DASHBOARD_PORT:-3000}:3000"
+    networks: [interna, web]
     restart: unless-stopped
 
   # Server SMTP finto per provare le notifiche: raccoglie le email senza inviarle e le mostra su
@@ -90,7 +128,20 @@ services:
     profiles: ["test"]
     ports:
       - "127.0.0.1:${MAILPIT_PORT:-8025}:8025"
+    networks: [uscita]
     restart: unless-stopped
+
+networks:
+  # Sottorete fissa e piccola: è quella da autorizzare per il laboratorio. Senza, Docker assegna una /16
+  # (65.536 indirizzi) e una scansione -sV dell'intera rete dura ore. Cambiarla se va in conflitto con la LAN.
+  default:
+    ipam:
+      config:
+        - subnet: ${SCAN_SUBNET:-172.30.77.0/24}
+  interna:
+    internal: true
+  uscita:
+  web:
 
 volumes:
   ollama-data:
