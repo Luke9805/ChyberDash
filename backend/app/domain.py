@@ -17,6 +17,9 @@ def is_web_service(service: str, tunnel: Optional[str] = None) -> bool:
     return name in WEB_SERVICES or name.startswith("http") or (tunnel == "ssl" and "http" in name)
 
 
+UNIDENTIFIED_SERVICES = {"", "tcpwrapped", "unknown"}
+
+
 @dataclass(frozen=True)
 class PortInfo:
     port: int
@@ -39,6 +42,13 @@ class PortInfo:
     @property
     def uses_tls(self) -> bool:
         return self.tunnel == "ssl" or self.service.lower() in {"https", "https-alt", "ssl/http", "ssl/https"}
+
+    @property
+    def identified(self) -> bool:
+        """Nmap ha riconosciuto il servizio? "tcpwrapped" (connessione accettata e chiusa senza dati) e "unknown"
+        senza prodotto né versione non dicono nulla: capita con servizi sovraccarichi, in arresto o dietro
+        un rate limit, e non vanno scambiati per un servizio diverso."""
+        return bool(self.product or self.version) or self.service.lower() not in UNIDENTIFIED_SERVICES
 
     def same_service(self, other: "PortInfo") -> bool:
         """Due rilevazioni della stessa porta descrivono lo stesso servizio?"""

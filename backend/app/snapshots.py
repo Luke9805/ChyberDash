@@ -4,15 +4,16 @@ Flusso: XML di Nmap → parsers.nmap → save_scan() → (snapshot salvato, vari
 → pipeline.plan_pipeline() decide se servono Nikto, CVE e LLM.
 """
 
+import dataclasses
 import ipaddress
 from collections.abc import Iterable
 
-from sqlalchemy import and_, func
+from sqlalchemy import and_, func, or_
 from sqlmodel import Session, col, select
 
 from . import models
 from .diff import diff_scan
-from .domain import HostInfo, NmapScan, PortInfo, SnapshotDiff
+from .domain import UNIDENTIFIED_SERVICES, HostInfo, NmapScan, PortInfo, SnapshotDiff
 
 
 def to_port_info(port: models.Port) -> PortInfo:
@@ -65,6 +66,35 @@ def latest_scans_before(session: Session, ips: Iterable[str], taken_at) -> dict[
     return latest
 
 
+def last_identified(session: Session, ip: str, port: PortInfo, taken_at) -> PortInfo | None:
+    """Ultima rilevazione della porta in cui Nmap aveva riconosciuto il servizio, se c'è."""
+    row = session.exec(
+        select(models.Port)
+        .join(models.HostScan)
+        .join(models.Snapshot)
+        .where(
+            models.HostScan.ip == ip, models.Port.port == port.port, models.Port.protocol == port.protocol,
+            models.Port.state == "open", models.Snapshot.taken_at < taken_at,
+            or_(models.Port.product != "", models.Port.version != "", col(models.Port.service).not_in(UNIDENTIFIED_SERVICES)),
+        )
+        .order_by(col(models.Snapshot.taken_at).desc(), col(models.Port.id).desc())
+        .limit(1)
+    ).first()
+    return to_port_info(row) if row is not None else None
+
+
+def comparable(session: Session, host: HostInfo, taken_at) -> HostInfo:
+    """Stato precedente da usare nel confronto: le porte aperte con il servizio non riconosciuto
+    (es. "tcpwrapped" per un momento di sovraccarico) prendono l'ultima rilevazione riconosciuta.
+    Così, quando il servizio torna riconoscibile, non sembra un servizio nuovo."""
+    ports = []
+    for port in host.ports:
+        if port.state == "open" and not port.identified:
+            port = last_identified(session, host.ip, port, taken_at) or port
+        ports.append(port)
+    return dataclasses.replace(host, ports=ports)
+
+
 def save_scan(
     session: Session,
     scan: NmapScan,
@@ -90,7 +120,8 @@ def save_scan(
             hosts.append(HostInfo(ip=known.ip, status="offline", hostname=known.hostname))
 
     baseline = session.exec(select(models.Snapshot.id).limit(1)).first() is None
-    previous = {ip: to_host_info(row) for ip, row in latest_scans_before(session, (host.ip for host in hosts), scan.started_at).items()}
+    latest = latest_scans_before(session, (host.ip for host in hosts), scan.started_at)
+    previous = {ip: comparable(session, to_host_info(row), scan.started_at) for ip, row in latest.items()}
     diff = diff_scan(hosts, previous, baseline=baseline)
 
     snapshot = models.Snapshot(

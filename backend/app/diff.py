@@ -5,7 +5,17 @@ Versione Python di ui/cyberdash/lib/diff.ts: ora il calcolo ufficiale lo fa il b
 
 from collections.abc import Iterable, Mapping
 
-from .domain import HostDiff, HostInfo, PortChange, SnapshotDiff
+from .domain import HostDiff, HostInfo, PortChange, PortInfo, SnapshotDiff
+
+
+def _inconclusive(before: PortInfo, after: PortInfo) -> bool:
+    """La porta resta aperta ma Nmap questa volta non ha riconosciuto il servizio: non è una variazione.
+
+    Il caso inverso (servizio riconosciuto dopo una rilevazione vuota) è gestito da snapshots.py, che
+    confronta con l'ultima rilevazione riconosciuta della porta: conta come variazione solo se il servizio
+    non era mai stato identificato o è davvero diverso.
+    """
+    return before.state == after.state == "open" and not after.identified
 
 
 def diff_host(previous: HostInfo | None, current: HostInfo) -> HostDiff | None:
@@ -19,7 +29,11 @@ def diff_host(previous: HostInfo | None, current: HostInfo) -> HostDiff | None:
 
     added = [port for key, port in after.items() if key not in before]
     removed = [port for key, port in before.items() if key not in after]
-    changed = [PortChange(before[key], port) for key, port in after.items() if key in before and not before[key].same_service(port)]
+    changed = [
+        PortChange(before[key], port)
+        for key, port in after.items()
+        if key in before and not before[key].same_service(port) and not _inconclusive(before[key], port)
+    ]
 
     status_change = None
     if previous is not None and previous.status != current.status:
