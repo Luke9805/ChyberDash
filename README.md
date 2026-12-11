@@ -3,8 +3,9 @@
 Sistema containerizzato (Docker Compose) per rilevare variazioni nella rete e analizzarne le vulnerabilità:
 Nmap scansiona periodicamente, Nikto approfondisce i servizi web variati, un LLM locale (Ollama) spiega i risultati.
  
-> **Stato attuale: prototipo.** Funzionano i container di scansione (Nmap, Nikto), il backend Python (FastAPI)
-> e il modulo IA (Ollama) con un endpoint di prova. Parsing, diff, incident e dashboard sono ancora da realizzare.
+> **Stato attuale: prototipo.** Funzionano la scansione periodica (Nmap), il confronto tra snapshot, Nikto mirato
+> sui servizi web nuovi e l'apertura degli incident, collegati da una coda su file. Correlazione CVE, valutazione
+> dell'LLM, notifiche, API della dashboard e login sono ancora da realizzare.
  
 > Usare solo su reti e bersagli propri o per cui si ha l'autorizzazione.
  
@@ -13,18 +14,14 @@ Nmap scansiona periodicamente, Nikto approfondisce i servizi web variati, un LLM
 | Servizio | Immagine | Ruolo |
 |---|---|---|
 | `lab-nginx` | `nginx:1.27-alpine` | Bersaglio di laboratorio per i test |
-| `scanner-nmap` | build da `scanner-nmap/` | Scansione `nmap -sV`, output XML (one-shot) |
-| `scanner-nikto` | build da `scanner-nikto/` | Scansione Nikto, output XML (one-shot) |
-| `backend` | build da `backend/` | API FastAPI, orchestratore (porta esposta solo in locale, per i test) |
+| `scanner-nmap` | build da `scanner-nmap/` | Scansione periodica delle sottoreti autorizzate e scansioni manuali, output XML |
+| `scanner-nikto` | build da `scanner-nikto/` | Nikto solo sui servizi web indicati dal backend, output XML |
+| `backend` | build da `backend/` | API FastAPI, database, orchestratore della pipeline (porta esposta solo in locale, per i test) |
 | `ollama` | `ollama/ollama` | LLM locale, raggiungibile solo dalla rete interna Docker |
  
-Gli scanner usano il profilo `tools`: non partono con `docker compose up`, si lanciano a mano con `docker compose run`.
-Gli XML finiscono nel volume condiviso `./data` (non versionato).
- 
-```
-data/scans/incoming/   XML di Nmap
-data/scans/nikto/      XML di Nikto
-```
+Gli scanner partono con `docker compose up` e restano attivi: comunicano col backend tramite file nel volume
+condiviso `./data` (non versionato), come descritto in [Scansione periodica e coda su file](#scansione-periodica-e-coda-su-file).
+Si possono ancora lanciare a mano con `docker compose run` (passi 1 e 2).
  
 ## Requisiti
 - Docker con il plugin Compose (`docker compose version`)
@@ -41,6 +38,9 @@ Variabili principali (`.env` non va su git):
 |---|---|---|
 | `BACKEND_PORT` | `18000` | Porta del backend **sul tuo PC** (dentro il container è sempre 8000) |
 | `OLLAMA_MODEL` | `qwen3.5:9b` | Modello usato dal backend |
+| `NIKTO_MAXTIME` | `600` | Durata massima di una scansione Nikto (secondi) |
+| `NIKTO_TIMEOUT_S` | `1800` | Dopo questo tempo senza risposta da `scanner-nikto`, l'incident prosegue senza Nikto |
+| `WATCHER_INTERVAL_S` | `5` | Ogni quanto il backend controlla gli XML in arrivo |
  
 Se la porta è occupata (su Windows alcune porte sono riservate: `netsh interface ipv4 show excludedportrange protocol=tcp`),
 cambia `BACKEND_PORT` nel tuo `.env`.
@@ -52,7 +52,7 @@ docker compose ps
 ```
 `ollama` deve risultare `healthy` e `backend` `Up`. Il modello **non viene scaricato in automatico** (vedi sotto).
  
-## 1. Scansione Nmap
+## 1. Scansione Nmap (a mano)
 ```bash
 mkdir -p data/scans/incoming data/scans/nikto
 docker compose run --rm scanner-nmap -sV -oX /data/scans/incoming/test.xml lab-nginx
@@ -60,16 +60,19 @@ docker compose run --rm scanner-nmap -sV -oX /data/scans/incoming/test.xml lab-n
 A schermo: `80/tcp open http nginx 1.27.x`. Il file è in `data/scans/incoming/test.xml`
 (tag utili: `<port>`, `<service product version>`, `<cpe>`, `<finished exit="success">`).
  
-## 2. Scansione Nikto
+## 2. Scansione Nikto (a mano)
 ```bash
 docker compose run --rm scanner-nikto -h lab-nginx -p 80 -Format xml -output /data/scans/nikto/test.xml
 ```
 Dura da pochi secondi a qualche minuto. Il file ha un `<niktoscan>` con vari `<item>` (problemi trovati).
+
+L'XML di Nmap lanciato a mano in `data/scans/incoming/` viene importato dal backend come scansione manuale;
+quello di Nikto resta dov'è (il backend importa solo i propri job `nikto-*.xml`).
  
 ## 3. Backend
 ```bash
 curl localhost:18000/health     # {"status":"ok"}
-curl localhost:18000/scans      # elenco degli XML presenti nel volume
+curl localhost:18000/scans      # XML in attesa, archiviati e scartati
 ```
 Documentazione interattiva: <http://localhost:18000/docs>.
  
@@ -103,6 +106,48 @@ se si rinomina un campo da una sola parte, il test fallisce indicando quale.
 
 Le fixture in `backend/tests/fixtures/` sono scansioni reali di un laboratorio Docker (istruzioni nel README della cartella).
 Nikto va lanciato sempre con `-ssl` o `-nossl`: senza, può scambiare una porta HTTP per HTTPS e dare falsi positivi.
+
+## Scansione periodica e coda su file
+Il volume `./data` è l'unico canale tra i container: nessun container ha accesso agli altri (né al socket Docker).
+
+```
+data/config/scan.json        backend → scanner-nmap   sottoreti autorizzate, intervallo, profilo
+data/jobs/nmap/<id>.json     backend → scanner-nmap   scansioni manuali (dalla dashboard)
+data/jobs/nikto/<id>.json    backend → scanner-nikto  servizi web nuovi o modificati (RS-1.4)
+data/jobs/*/done|failed/     job eseguiti / rifiutati o falliti
+data/scans/incoming/         XML di Nmap da importare
+data/scans/nikto/            XML di Nikto da importare
+data/scans/archive/          XML già importati nel database
+data/scans/failed/           XML illeggibili o rimasti incompleti
+data/status/*.json           heartbeat degli scanner (stato e ultimo aggiornamento)
+```
+
+Il giro completo, verificato sul laboratorio:
+1. `scanner-nmap` scansiona le sottoreti di `scan.json` ogni `interval_min` minuti e scrive `periodica-<profilo>-<ora>.xml`;
+2. il backend (`backend/app/watcher.py`, ogni 5 s) lo importa come snapshot e lo confronta con lo storico;
+3. per ogni host con servizi nuovi apre un **incident**; per ogni servizio web scrive un job per `scanner-nikto`;
+4. `scanner-nikto` esegue il job (`-ssl`/`-nossl` deciso dal TLS rilevato da Nmap) e scrive `nikto-<id>.xml`;
+5. il backend salva i rilievi nell'incident, che passa alla correlazione CVE (Fase 4).
+
+Ogni file viene scritto con un nome temporaneo e poi rinominato, quindi nessuno legge file a metà.
+Se Nikto fallisce o non risponde entro `NIKTO_TIMEOUT_S`, l'incident prosegue senza i suoi rilievi.
+
+**Sicurezza.** Dai file arrivano solo bersagli e nomi di profilo, mai opzioni: gli scanner hanno le opzioni fisse
+(`rapida` = `-sV -F`, `servizi` = `-sV`, `completa` = `-sV -p-`) e rifiutano bersagli che iniziano con `-` o contengono
+caratteri di shell. Il backend accetta scansioni manuali solo su IP o reti CIDR **dentro** le sottoreti autorizzate.
+
+**Autorizzare una sottorete.** Di default nessuna rete viene scansionata. Finché non c'è la pagina Impostazioni collegata
+(Fase 6), si può fare dal container del backend:
+```bash
+docker compose exec backend python -c "
+from sqlmodel import Session; from app.db import engine; from app import models
+with Session(engine) as s:
+    st = s.get(models.Settings, 1); st.target_subnets = ['172.18.0.0/16']; st.interval_min = 30; s.commit()"
+```
+Per il laboratorio basta la rete del compose, che contiene `lab-nginx`:
+`docker network inspect chyberdash_default --format '{{(index .IPAM.Config 0).Subnet}}'`.
+Entro pochi secondi il backend riscrive `data/config/scan.json` e lo scanner parte (`docker compose logs -f scanner-nmap`).
+`scan.json` non va modificato a mano: il backend lo riallinea sempre alle impostazioni.
 
 ## 4. Modulo IA (Ollama)
 Scarica il modello (una sola volta, circa 6,6 GB; resta nel volume Docker `ollama-data`):
@@ -154,6 +199,9 @@ docker compose down -v     # ATTENZIONE: cancella anche i volumi, modelli compre
 | Nikto: `ERROR: reading DTD` | Immagine senza la correzione del percorso DTD: ricostruire `scanner-nikto` |
 | `ports are not available ... forbidden by its access permissions` (Windows) | Porta riservata da Windows: cambiare `BACKEND_PORT` |
 | `/scans` risponde liste vuote | Gli XML non sono nel volume: rigenerarli con i passi 1 e 2 (non sono su git) |
+| `scanner-nmap` scrive "nessuna sottorete autorizzata" | Default sicuro: autorizzare una sottorete (vedi sopra) |
+| Un job finisce in `data/jobs/*/failed/` | Bersaglio o profilo non validi, oppure scansione fallita: vedi `data/status/*-last-error.log` |
+| Backend: `no such column` o `no such table` dopo un aggiornamento | Non ci sono ancora migrazioni: cancellare `data/cyberdash.db*` (si perde lo storico) |
 | `/ai/test`: errore 404 da Ollama | Modello non scaricato o nome diverso: `ollama list` e `ollama pull` |
 | `/ai/test`: `ReadTimeout` | Modello lento o in caricamento: attendere e riprovare |
 | File in `data/` di proprietà root (Linux) | `sudo chown -R $USER data` |

@@ -2,21 +2,38 @@ services:
   lab-nginx:
     image: nginx:1.27-alpine
 
+  # Scanner sempre attivi (RS-1.1, RNF-6): leggono la coda su file in ./data (vedi backend/app/jobqueue.py).
+  # Senza sottoreti autorizzate nelle impostazioni non scansionano nulla.
+  # Restano utilizzabili anche a mano: docker compose run --rm scanner-nmap -sV -oX ... <bersaglio>
   scanner-nmap:
     build: ./scanner-nmap
     volumes:
       - ./data:/data
     depends_on:
       - lab-nginx
-    profiles: ["tools"]
-  
+    restart: unless-stopped
+    healthcheck:
+      # Vivo se ha aggiornato l'heartbeat negli ultimi 2 minuti o se nmap sta lavorando.
+      test: ["CMD-SHELL", "find /data/status/nmap.json -mmin -2 | grep -q . || pgrep -x nmap >/dev/null"]
+      interval: 30s
+      timeout: 5s
+      retries: 3
+
   scanner-nikto:
     build: ./scanner-nikto
     volumes:
       - ./data:/data
+    environment:
+      NIKTO_MAXTIME: ${NIKTO_MAXTIME:-600}
     depends_on:
       - lab-nginx
-    profiles: ["tools"]
+    restart: unless-stopped
+    healthcheck:
+      # [n] evita che pgrep trovi la shell stessa dell'healthcheck.
+      test: ["CMD-SHELL", "find /data/status/nikto.json -mmin -2 | grep -q . || pgrep -f '[n]ikto.pl' >/dev/null"]
+      interval: 30s
+      timeout: 5s
+      retries: 3
 
   backend:
     build: ./backend
@@ -25,12 +42,19 @@ services:
     environment:
       OLLAMA_URL: http://ollama:11434
       OLLAMA_MODEL: ${OLLAMA_MODEL:-qwen3.5:9b}
+      WATCHER_INTERVAL_S: ${WATCHER_INTERVAL_S:-5}
+      NIKTO_TIMEOUT_S: ${NIKTO_TIMEOUT_S:-1800}
     depends_on:
       ollama:
         condition: service_healthy
     ports:
       - "127.0.0.1:${BACKEND_PORT:-18000}:8000"
     restart: unless-stopped
+    healthcheck:
+      test: ["CMD", "python", "-c", "import urllib.request; urllib.request.urlopen('http://127.0.0.1:8000/health', timeout=3)"]
+      interval: 30s
+      timeout: 5s
+      retries: 3
 
 
   ollama:
