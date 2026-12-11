@@ -73,6 +73,25 @@ curl localhost:18000/scans      # elenco degli XML presenti nel volume
 ```
 Documentazione interattiva: <http://localhost:18000/docs>.
  
+## Database e test del backend
+Il backend salva snapshot, incident e impostazioni in **SQLite**, nel file `data/cyberdash.db` (volume condiviso, non versionato).
+Le tabelle vengono create al primo avvio del backend. Le impostazioni partono **senza sottoreti autorizzate**:
+nessuna rete viene scansionata finché non la si configura.
+
+| File | Contenuto |
+|---|---|
+| `backend/app/models.py` | Tabelle: `snapshot`, `hostscan`, `port`, `host`, `incident`, `niktofinding`, `cvematch`, `llmreport`, `settings`, `user` |
+| `backend/app/schemas.py` | Formato JSON delle API, in camelCase come i tipi della dashboard (`ui/cyberdash/lib/types.ts`) |
+| `backend/app/db.py` | Connessione, creazione tabelle, sessione per richiesta (`DATABASE_URL` per cambiare percorso) |
+
+Eseguire i test (con Python 3.12, come nel container), dalla radice del repository:
+```bash
+docker run --rm -v "$PWD":/repo:ro -w /repo/backend python:3.12-slim sh -c \
+  "pip install -q -r requirements-dev.txt && python -m pytest -q -p no:cacheprovider"
+```
+`tests/test_contract.py` controlla che i campi delle API coincidano con quelli della dashboard:
+se si rinomina un campo da una sola parte, il test fallisce indicando quale.
+
 ## 4. Modulo IA (Ollama)
 Scarica il modello (una sola volta, circa 6,6 GB; resta nel volume Docker `ollama-data`):
 ```bash
