@@ -225,9 +225,9 @@ __marimo__/
 
 
 # Aggiunti a mano
-data/scans/*/*.xml
-data/scans/*/.*.tmp
-# Database SQLite di CyberDash (generato a runtime)
-data/*.db
-data/*.db-wal
-data/*.db-shm
+# Volume condiviso ./data: tutto generato a runtime (XML degli scanner, coda dei job, heartbeat,
+# database dell'applicazione e database CVE con i feed NVD). Restano solo le cartelle vuote.
+data/**
+!data/**/
+!data/scans/incoming/.gitkeep
+!data/scans/nikto/.gitkeep

@@ -4,8 +4,8 @@ Sistema containerizzato (Docker Compose) per rilevare variazioni nella rete e an
 Nmap scansiona periodicamente, Nikto approfondisce i servizi web variati, un LLM locale (Ollama) spiega i risultati.
  
 > **Stato attuale: prototipo.** Funzionano la scansione periodica (Nmap), il confronto tra snapshot, Nikto mirato
-> sui servizi web nuovi e l'apertura degli incident, collegati da una coda su file. Correlazione CVE, valutazione
-> dell'LLM, notifiche, API della dashboard e login sono ancora da realizzare.
+> sui servizi web nuovi, l'apertura degli incident e la correlazione con un database CVE offline, collegati da una
+> coda su file. Valutazione dell'LLM, notifiche, API della dashboard e login sono ancora da realizzare.
  
 > Usare solo su reti e bersagli propri o per cui si ha l'autorizzazione.
  
@@ -127,7 +127,8 @@ Il giro completo, verificato sul laboratorio:
 2. il backend (`backend/app/watcher.py`, ogni 5 s) lo importa come snapshot e lo confronta con lo storico;
 3. per ogni host con servizi nuovi apre un **incident**; per ogni servizio web scrive un job per `scanner-nikto`;
 4. `scanner-nikto` esegue il job (`-ssl`/`-nossl` deciso dal TLS rilevato da Nmap) e scrive `nikto-<id>.xml`;
-5. il backend salva i rilievi nell'incident, che passa alla correlazione CVE (Fase 4).
+5. il backend salva i rilievi nell'incident e lo correla con il database CVE offline (vedi sotto);
+6. l'incident passa alla valutazione dell'LLM (Fase 5).
 
 Ogni file viene scritto con un nome temporaneo e poi rinominato, quindi nessuno legge file a metà.
 Se Nikto fallisce o non risponde entro `NIKTO_TIMEOUT_S`, l'incident prosegue senza i suoi rilievi.
@@ -148,6 +149,35 @@ Per il laboratorio basta la rete del compose, che contiene `lab-nginx`:
 `docker network inspect chyberdash_default --format '{{(index .IPAM.Config 0).Subnet}}'`.
 Entro pochi secondi il backend riscrive `data/config/scan.json` e lo scanner parte (`docker compose logs -f scanner-nmap`).
 `scan.json` non va modificato a mano: il backend lo riallinea sempre alle impostazioni.
+
+## Database CVE offline
+Le vulnerabilità note vengono cercate in un database locale (`data/cve.db`), costruito dai feed pubblici di NVD.
+Durante l'analisi non si contatta nessun servizio esterno (RNF-4). Il download dei feed è l'**unico traffico in uscita**
+del sistema e non invia nulla sulla rete monitorata.
+
+```bash
+docker compose exec backend python -m app.cve.update             # prima volta: tutte le annate dal 2002 (alcuni minuti)
+docker compose exec backend python -m app.cve.update --modified  # aggiornamento rapido: modifiche degli ultimi 8 giorni
+docker compose exec backend python -m app.cve.update --status    # quante CVE contiene
+```
+- Si salvano solo le CVE che riguardano **applicazioni** (parte `a` del CPE), con CVSS, descrizione e criteri di versione.
+  Esempio misurato: l'annata 2021 contiene 23.501 CVE, ne vengono salvate 16.076 in circa 6 s, per circa 15 MB.
+- Ogni feed viene verificato con lo SHA-256 pubblicato da NVD e importato in un'unica transazione (o tutto o niente).
+  I feed già importati non vengono riscaricati; una CVE non viene mai sovrascritta da una sua versione più vecchia.
+- Senza Internet: `python -m app.cve.update --file nvdcve-2.0-2024.json.gz` (file scaricato altrove e copiato in `data/`).
+- Se il database è vuoto, gli incident proseguono senza CVE e il backend lo segnala nei log.
+
+**Come avviene la correlazione** (`backend/app/cve/match.py`): dal CPE che Nmap associa al servizio
+(es. `cpe:/a:igor_sysoev:nginx:1.19.10`) si cercano i criteri NVD dello stesso prodotto e si confronta la versione
+(esatta o in un intervallo, con un confronto che gestisce `8.2p1`, `1.0.2k`, `3.0.0-rc1`). Alcuni vendor hanno nomi
+diversi in Nmap e in NVD (nginx: `igor_sysoev` → `f5`): sono elencati in `VENDOR_ALIASES`.
+Verificato sul laboratorio: un host con `nginx:1.19-alpine` riceve CVE-2021-23017 (7.7) e CVE-2021-3618 (7.4).
+
+**Limiti** (da tenere presenti nella lettura dei risultati):
+- senza CPE con versione (servizio non riconosciuto da Nmap) non si può correlare;
+- le distribuzioni Linux correggono le vulnerabilità senza cambiare versione (es. OpenSSH di Ubuntu): possibili falsi positivi;
+- delle configurazioni NVD "applicazione su un certo sistema operativo" si considera solo l'applicazione;
+- per un singolo servizio si conservano al massimo le 50 CVE più gravi.
 
 ## 4. Modulo IA (Ollama)
 Scarica il modello (una sola volta, circa 6,6 GB; resta nel volume Docker `ollama-data`):
@@ -201,6 +231,7 @@ docker compose down -v     # ATTENZIONE: cancella anche i volumi, modelli compre
 | `/scans` risponde liste vuote | Gli XML non sono nel volume: rigenerarli con i passi 1 e 2 (non sono su git) |
 | `scanner-nmap` scrive "nessuna sottorete autorizzata" | Default sicuro: autorizzare una sottorete (vedi sopra) |
 | Un job finisce in `data/jobs/*/failed/` | Bersaglio o profilo non validi, oppure scansione fallita: vedi `data/status/*-last-error.log` |
+| Log del backend: "database CVE vuoto" | Importare i feed: `docker compose exec backend python -m app.cve.update` |
 | Backend: `no such column` o `no such table` dopo un aggiornamento | Non ci sono ancora migrazioni: cancellare `data/cyberdash.db*` (si perde lo storico) |
 | `/ai/test`: errore 404 da Ollama | Modello non scaricato o nome diverso: `ollama list` e `ollama pull` |
 | `/ai/test`: `ReadTimeout` | Modello lento o in caricamento: attendere e riprovare |
