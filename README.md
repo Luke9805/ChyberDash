@@ -95,6 +95,11 @@ docker compose -f docker-compose.yml -f docker-compose.hostnet.yml up -d
 ```
 Su Windows e macOS (Docker Desktop) `network_mode: host` non dà accesso alla LAN reale: lì resta la rete Docker
 con il NAT (limite rispetto a RNF-7, da citare nella relazione).
+
+Cambiare modalità di rete cambia anche il punto di osservazione. La prima scansione dopo il passaggio può
+quindi segnalare come "nuovi" dei servizi che c'erano già. Ad esempio, in modalità host Nmap raggiunge
+il gateway della sottorete (il PC stesso) senza il firewall del bridge e ne vede le porte. Sono incident veri
+ma attesi: si chiudono a mano, oppure si toglie la sottorete dalle autorizzazioni prima del passaggio.
  
 ## 1. Scansione Nmap (a mano)
 ```bash
@@ -423,6 +428,7 @@ docker compose down -v     # ATTENZIONE: cancella anche i volumi, modelli compre
 | Backend: `no such column` o `no such table` dopo un aggiornamento | Le colonne nuove si aggiungono da sole al riavvio del backend; se nel log c'è "colonna ... non aggiunta", cancellare `data/cyberdash.db*` (si perde lo storico) |
 | Notifica "Server SMTP non configurato" | `SMTP_HOST` vuoto nel `.env`: impostarlo e riavviare il backend (`docker compose up -d backend`) |
 | Notifica "non raggiungibile" | Nome o porta del server SMTP errati, oppure server spento; con Mailpit: `docker compose --profile test up -d mailpit` |
+| `docker kill scanner-nmap` e il container resta fermo | Comportamento di Docker: `kill` e `stop` contano come arresto manuale e `unless-stopped` non riavvia. Il riavvio automatico scatta quando il processo termina da solo o va in crash |
 | Notifica "Credenziali SMTP rifiutate" | `SMTP_USER`/`SMTP_PASSWORD` errati; con Gmail e simili serve una password per le app |
 | Notifica "Non inviata: l'incident ha più di 24 h" | L'incident era in attesa di configurazione da troppo tempo: per gli avvisi vecchi fa fede la dashboard |
 | Login: "Nome utente o password errati" al primo avvio | Utente non creato: nel log del backend cercare `nessun utente` o `amministratore non creato` (password sotto i 12 caratteri). Correggere il `.env` e riavviare, oppure `python -m app.auth create-user` |
