@@ -1,0 +1,185 @@
+"""Schemi delle API (Pydantic).
+
+Sono il "contratto" tra backend e dashboard: i campi, in camelCase, corrispondono
+uno a uno ai tipi di ui/cyberdash/lib/types.ts. Il test tests/test_contract.py
+controlla che i due lati restino allineati.
+"""
+
+import ipaddress
+from datetime import datetime, timezone
+from typing import Annotated, Literal, Optional
+
+from pydantic import AfterValidator, BaseModel, ConfigDict, Field, field_validator
+from pydantic.alias_generators import to_camel
+
+
+Severity = Literal["critica", "alta", "media", "bassa"]
+HostStatus = Literal["online", "warning", "offline"]
+IncidentStatus = Literal["aperto", "in analisi", "risolto"]
+ScanKind = Literal["periodica", "manuale"]
+ScanProfile = Literal["rapida", "servizi", "completa"]
+NotifyChannel = Literal["email", "telegram", "webhook"]
+
+
+def _as_utc(value: datetime) -> datetime:
+    # SQLite non conserva il fuso orario: le date salvate in UTC tornano "naive".
+    # Senza fuso la dashboard le interpreterebbe come ora locale.
+    return value if value.tzinfo else value.replace(tzinfo=timezone.utc)
+
+
+UtcDatetime = Annotated[datetime, AfterValidator(_as_utc)]
+
+
+class ApiModel(BaseModel):
+    model_config = ConfigDict(alias_generator=to_camel, populate_by_name=True, from_attributes=True)
+
+
+# ───────────── Codici leggibili degli ID ─────────────
+
+def snapshot_code(snapshot_id: int) -> str:
+    return f"S-{snapshot_id}"
+
+
+def incident_code(incident_id: int) -> str:
+    return f"INC-{incident_id:04d}"
+
+
+def parse_code(code: str, prefix: str) -> Optional[int]:
+    """'INC-0042' → 42. Restituisce None se il codice non è valido."""
+    head, _, number = code.partition("-")
+    return int(number) if head == prefix and number.isdigit() else None
+
+
+# ───────────── Scansioni ─────────────
+
+class PortOut(ApiModel):
+    port: int
+    protocol: Literal["tcp", "udp"]
+    state: Literal["open", "filtered"]
+    service: str
+    product: str
+    version: str
+    is_web: bool
+
+
+class HostOut(ApiModel):
+    ip: str
+    hostname: Optional[str] = None
+    role: str
+
+
+class HostScanOut(ApiModel):
+    ip: str
+    status: HostStatus
+    latency_ms: Optional[float] = None
+    ports: list[PortOut]
+
+
+class SnapshotOut(ApiModel):
+    id: str
+    taken_at: UtcDatetime
+    kind: ScanKind
+    profile: ScanProfile
+    target: str
+    duration_s: float
+    hosts: list[HostScanOut]
+
+    @field_validator("id", mode="before")
+    @classmethod
+    def _id_to_code(cls, value):
+        return snapshot_code(value) if isinstance(value, int) else value
+
+
+# ───────────── Incident ─────────────
+
+class NiktoFindingOut(ApiModel):
+    id: str
+    port: int
+    path: str
+    description: str
+    reference: Optional[str] = None
+
+    @field_validator("id", mode="before")
+    @classmethod
+    def _id_to_code(cls, value):
+        return f"N-{value}" if isinstance(value, int) else value
+
+
+class CveMatchOut(ApiModel):
+    cve_id: str
+    cvss: float
+    severity: Severity
+    product: str
+    version: str
+    summary: str
+
+
+class Mitigation(ApiModel):
+    level: Severity
+    title: str
+    text: str
+
+
+class LlmReportOut(ApiModel):
+    model: str
+    generated_at: UtcDatetime
+    duration_s: float
+    risk_description: str
+    mitigations: list[Mitigation]
+
+
+class IncidentOut(ApiModel):
+    id: str
+    created_at: UtcDatetime
+    snapshot_id: str
+    host: str
+    ports: list[int]
+    title: str
+    severity: Severity
+    score: int = Field(ge=0, le=100)
+    status: IncidentStatus
+    nikto_run: bool
+    nikto: list[NiktoFindingOut]
+    raw_nikto: Optional[str] = None
+    cves: list[CveMatchOut]
+    llm: Optional[LlmReportOut] = None  # None finché Ollama non ha risposto
+    notified: bool
+
+    @field_validator("id", mode="before")
+    @classmethod
+    def _id_to_code(cls, value):
+        return incident_code(value) if isinstance(value, int) else value
+
+    @field_validator("snapshot_id", mode="before")
+    @classmethod
+    def _snapshot_to_code(cls, value):
+        return snapshot_code(value) if isinstance(value, int) else value
+
+
+class IncidentStatusIn(ApiModel):
+    status: IncidentStatus
+
+
+# ───────────── Impostazioni ─────────────
+
+class SettingsSchema(ApiModel):
+    """Usato sia in lettura (GET /settings) sia in scrittura (PUT /settings)."""
+
+    interval_min: int = Field(ge=5, le=1440)
+    target_subnets: list[str]
+    notify_threshold: Severity
+    notify_channel: NotifyChannel
+    notify_target: str
+    ollama_model: str = Field(min_length=1)
+    retention_days: int = Field(ge=1, le=90)  # RNF-10: massimo 90 giorni
+
+    @field_validator("target_subnets")
+    @classmethod
+    def _valid_cidr(cls, subnets: list[str]) -> list[str]:
+        normalized = []
+        for subnet in subnets:
+            try:
+                normalized.append(str(ipaddress.ip_network(subnet.strip(), strict=False)))
+            except ValueError as error:
+                raise ValueError(f"Sottorete non valida: {subnet!r}. Usa la notazione CIDR, ad es. 192.168.1.0/24.") from error
+        return normalized
