@@ -1,14 +1,25 @@
 import os
+from contextlib import asynccontextmanager
 from pathlib import Path
 
 import httpx
 from fastapi import FastAPI
 
+from .db import init_db
+
 SCANS = Path("/data/scans")
 OLLAMA_URL = os.environ.get("OLLAMA_URL", "http://ollama:11434")
 OLLAMA_MODEL = os.environ.get("OLLAMA_MODEL", "qwen3.5:9b")
 
-app = FastAPI(title="CyberDash backend")
+
+@asynccontextmanager
+async def lifespan(_app: FastAPI):
+    # Crea le tabelle mancanti e le impostazioni di default al primo avvio.
+    init_db()
+    yield
+
+
+app = FastAPI(title="CyberDash backend", lifespan=lifespan)
 
 
 @app.get("/health")

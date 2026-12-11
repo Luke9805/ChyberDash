@@ -1,0 +1,168 @@
+"""Tabelle del database (SQLModel).
+
+Rispecchiano il flusso della relazione:
+Nmap periodico → snapshot → confronto → Nikto (solo servizi web) → CVE → incident valutato dall'LLM.
+I nomi dei campi sono in snake_case; le API li espongono in camelCase (vedi schemas.py),
+nello stesso formato dei tipi della dashboard (ui/cyberdash/lib/types.ts).
+"""
+
+from datetime import datetime, timezone
+from typing import Optional
+
+from sqlalchemy import JSON, Column, UniqueConstraint
+from sqlmodel import Field, Relationship, SQLModel
+
+
+def utcnow() -> datetime:
+    return datetime.now(timezone.utc)
+
+
+# Elimina i figli insieme al padre: serve alla rotazione dei dati dopo 90 giorni (RNF-10).
+CASCADE = {"cascade": "all, delete-orphan"}
+
+
+# ───────────── Inventario e scansioni ─────────────
+
+class Host(SQLModel, table=True):
+    """Inventario degli host visti almeno una volta. Il ruolo è modificabile dall'amministratore."""
+
+    ip: str = Field(primary_key=True, max_length=45)
+    hostname: Optional[str] = None
+    role: str = ""
+    first_seen: datetime = Field(default_factory=utcnow)
+    last_seen: datetime = Field(default_factory=utcnow)
+
+
+class Snapshot(SQLModel, table=True):
+    """Fotografia della rete salvata a ogni scansione Nmap (RS-1.2)."""
+
+    id: Optional[int] = Field(default=None, primary_key=True)
+    taken_at: datetime = Field(default_factory=utcnow, index=True)
+    kind: str = "periodica"  # periodica | manuale
+    profile: str = "servizi"  # rapida | servizi | completa
+    target: str
+    duration_s: float = 0.0
+    source_file: Optional[str] = None  # XML di Nmap da cui è stato ricavato
+    # Esito del confronto con lo snapshot precedente: None finché non è stato calcolato.
+    has_changes: Optional[bool] = None
+
+    hosts: list["HostScan"] = Relationship(back_populates="snapshot", sa_relationship_kwargs=CASCADE)
+
+
+class HostScan(SQLModel, table=True):
+    """Risultato Nmap di un host dentro uno snapshot."""
+
+    __table_args__ = (UniqueConstraint("snapshot_id", "ip"),)
+
+    id: Optional[int] = Field(default=None, primary_key=True)
+    snapshot_id: int = Field(foreign_key="snapshot.id", index=True, ondelete="CASCADE")
+    ip: str = Field(index=True, max_length=45)
+    hostname: Optional[str] = None
+    status: str = "online"  # online | offline (Nmap non conosce lo stato "attenzione")
+    latency_ms: Optional[float] = None
+
+    snapshot: Optional[Snapshot] = Relationship(back_populates="hosts")
+    ports: list["Port"] = Relationship(back_populates="host_scan", sa_relationship_kwargs=CASCADE)
+
+
+class Port(SQLModel, table=True):
+    __table_args__ = (UniqueConstraint("host_scan_id", "port", "protocol"),)
+
+    id: Optional[int] = Field(default=None, primary_key=True)
+    host_scan_id: int = Field(foreign_key="hostscan.id", index=True, ondelete="CASCADE")
+    port: int
+    protocol: str = "tcp"
+    state: str = "open"
+    service: str = ""
+    product: str = ""
+    version: str = ""
+    cpe: Optional[str] = None  # usato per la correlazione CVE (Fase 4)
+    is_web: bool = False  # HTTP/HTTPS: abilita Nikto (RS-1.4)
+
+    host_scan: Optional[HostScan] = Relationship(back_populates="ports")
+
+
+# ───────────── Incident ─────────────
+
+class Incident(SQLModel, table=True):
+    """Pacchetto "incident" generato dal backend e valutato dall'LLM (RS-2.3)."""
+
+    id: Optional[int] = Field(default=None, primary_key=True)
+    created_at: datetime = Field(default_factory=utcnow, index=True)
+    snapshot_id: int = Field(foreign_key="snapshot.id", index=True, ondelete="CASCADE")
+    host: str = Field(index=True, max_length=45)
+    ports: list[int] = Field(default_factory=list, sa_column=Column(JSON, nullable=False))
+    title: str
+    severity: str  # critica | alta | media | bassa
+    score: int = 0  # 0-100, calcolato dal backend e non dall'LLM
+    status: str = Field(default="aperto", index=True)  # aperto | in analisi | risolto
+    nikto_run: bool = False
+    raw_nikto: Optional[str] = None
+    notified: bool = False
+
+    nikto: list["NiktoFinding"] = Relationship(back_populates="incident", sa_relationship_kwargs=CASCADE)
+    cves: list["CveMatch"] = Relationship(back_populates="incident", sa_relationship_kwargs=CASCADE)
+    llm: Optional["LlmReport"] = Relationship(back_populates="incident", sa_relationship_kwargs={**CASCADE, "uselist": False})
+
+
+class NiktoFinding(SQLModel, table=True):
+    id: Optional[int] = Field(default=None, primary_key=True)
+    incident_id: int = Field(foreign_key="incident.id", index=True, ondelete="CASCADE")
+    port: int
+    path: str = "/"
+    description: str
+    reference: Optional[str] = None
+
+    incident: Optional[Incident] = Relationship(back_populates="nikto")
+
+
+class CveMatch(SQLModel, table=True):
+    id: Optional[int] = Field(default=None, primary_key=True)
+    incident_id: int = Field(foreign_key="incident.id", index=True, ondelete="CASCADE")
+    cve_id: str = Field(index=True)
+    cvss: float
+    severity: str
+    product: str
+    version: str
+    summary: str
+
+    incident: Optional[Incident] = Relationship(back_populates="cves")
+
+
+class LlmReport(SQLModel, table=True):
+    """Report prodotto dal modello locale via Ollama (RS-2.4)."""
+
+    incident_id: int = Field(foreign_key="incident.id", primary_key=True, ondelete="CASCADE")
+    model: str
+    generated_at: datetime = Field(default_factory=utcnow)
+    duration_s: float  # tempo di inferenza, per verificare RNF-1 (≤ 60 s)
+    risk_description: str
+    # [{"level": "alta", "title": "...", "text": "..."}]
+    mitigations: list[dict] = Field(default_factory=list, sa_column=Column(JSON, nullable=False))
+
+    incident: Optional[Incident] = Relationship(back_populates="llm")
+
+
+# ───────────── Configurazione e accesso ─────────────
+
+class Settings(SQLModel, table=True):
+    """Impostazioni di sistema: una sola riga (id = 1)."""
+
+    id: int = Field(default=1, primary_key=True)
+    interval_min: int = 30
+    # Vuoto di default: nessuna rete viene scansionata finché l'amministratore non la autorizza.
+    target_subnets: list[str] = Field(default_factory=list, sa_column=Column(JSON, nullable=False))
+    notify_threshold: str = "alta"
+    notify_channel: str = "email"
+    notify_target: str = ""
+    ollama_model: str = "qwen3.5:9b"
+    retention_days: int = 90  # massimo 90 (RNF-10)
+
+
+class User(SQLModel, table=True):
+    """Utenti della dashboard (RS-3.1). Si salva solo l'hash della password, mai la password in chiaro."""
+
+    id: Optional[int] = Field(default=None, primary_key=True)
+    username: str = Field(unique=True, index=True)
+    password_hash: str
+    created_at: datetime = Field(default_factory=utcnow)
