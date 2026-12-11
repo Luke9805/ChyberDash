@@ -336,16 +336,22 @@ def measure_pages(api: Api, incident: dict) -> None:
 
     for page in PAGES:
         http("GET", DASHBOARD + page, cookie=cookie)  # primo accesso: riempie le cache del server
+    # RNF-2: "la vista principale entro 2 secondi nel 95% delle richieste": 100 richieste per la Panoramica,
+    # 20 per le altre pagine. Si misura la risposta completa, con i dati del backend già nell'HTML.
     for page in PAGES:
-        times = []
-        for _ in range(5):
+        times, statuses = [], set()
+        for _ in range(100 if page == "/" else 20):
             started = time.perf_counter()
             status, body = http("GET", DASHBOARD + page, cookie=cookie)
             times.append(time.perf_counter() - started)
-        ok = status == 200 and max(times) < 2
+            statuses.add(status)
+        p95 = statistics.quantiles(times, n=20)[-1]  # 95° percentile
+        ok = statuses == {200} and p95 < 2
         if page == "/incident":
             ok = ok and incident["id"] in body
-        check("RNF-2", f"pagina {page} completa (dati compresi) < 2 s", ok, f"mediana {statistics.median(times) * 1000:.0f} ms, max {max(times) * 1000:.0f} ms")
+        name = "vista principale" if page == "/" else f"pagina {page}"
+        check("RNF-2", f"{name}: 95% delle richieste < 2 s ({len(times)} richieste)", ok,
+              f"mediana {statistics.median(times) * 1000:.0f} ms, p95 {p95 * 1000:.0f} ms, max {max(times) * 1000:.0f} ms")
 
 
 def check_isolation() -> None:
