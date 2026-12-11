@@ -1,4 +1,8 @@
 FROM alpine:3.20
-RUN apk add --no-cache nikto \
+# jq: lettura dei job JSON scritti dal backend
+RUN apk add --no-cache nikto jq \
  && sed -i 's|^NIKTODTD=.*|NIKTODTD=/etc/nikto/docs/nikto.dtd|' /etc/nikto.conf
-ENTRYPOINT ["nikto.pl"]
+COPY scan-loop.sh /usr/local/bin/scan-loop.sh
+RUN chmod 755 /usr/local/bin/scan-loop.sh
+# Senza argomenti: esegue i job richiesti dal backend. Con argomenti: equivale a nikto.pl.
+ENTRYPOINT ["/usr/local/bin/scan-loop.sh"]

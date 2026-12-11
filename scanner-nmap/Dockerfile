@@ -1,4 +1,7 @@
 FROM alpine:3.20
-RUN apk add --no-cache nmap nmap-scripts
-ENTRYPOINT ["nmap"]
-
+# jq: lettura della configurazione e dei job JSON scritti dal backend
+RUN apk add --no-cache nmap nmap-scripts jq
+COPY scan-loop.sh /usr/local/bin/scan-loop.sh
+RUN chmod 755 /usr/local/bin/scan-loop.sh
+# Senza argomenti: servizio periodico. Con argomenti: equivale al comando nmap.
+ENTRYPOINT ["/usr/local/bin/scan-loop.sh"]
