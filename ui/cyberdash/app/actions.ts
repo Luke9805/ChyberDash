@@ -1,81 +1,115 @@
 'use server'
 
-// Server Action dimostrative. Quando il backend Python sarà pronto, queste funzioni
-// inoltreranno la richiesta alle sue API (ad esempio POST /scans e PUT /settings).
-// Una Server Action si può invocare con una POST diretta: ognuna verifica da sé la sessione.
+// Server Action della dashboard: inoltrano le richieste alle API del backend con il token della
+// sessione. Una Server Action si può invocare con una POST diretta, quindi ognuna verifica da sé
+// la sessione (getSession). La validazione vera la fa il backend, che restituisce messaggi in italiano.
 
-import { getSettings, getSnapshots } from '@/lib/api'
+import { refresh } from 'next/cache'
+import { redirect } from 'next/navigation'
 import { getSession } from '@/lib/auth'
-import { hosts } from '@/lib/mock-data'
-import { SEVERITY_ORDER } from '@/lib/severity'
-import type { ScanProfile, Settings, Snapshot } from '@/lib/types'
+import { BackendUnavailable, backendFetch, errorDetail } from '@/lib/backend'
+import { setSessionCookie } from '@/lib/session'
+import type { Incident, IncidentStatus, ScanJob, ScanProfile, Settings } from '@/lib/types'
 
-const IPV4 = /^(25[0-5]|2[0-4]\d|1?\d?\d)(\.(25[0-5]|2[0-4]\d|1?\d?\d)){3}$/
-const CIDR = /^(25[0-5]|2[0-4]\d|1?\d?\d)(\.(25[0-5]|2[0-4]\d|1?\d?\d)){3}\/(3[0-2]|[12]?\d)$/
+const UNAVAILABLE = 'Il backend non risponde: controlla che il container sia avviato.'
 
-const ipToInt = (ip: string) => ip.split('.').reduce((acc, octet) => (acc << 8) + Number(octet), 0) >>> 0
-
-function inSubnet(ip: string, cidr: string): boolean {
-  const [base, bits] = cidr.split('/')
-  const mask = Number(bits) === 0 ? 0 : (~0 << (32 - Number(bits))) >>> 0
-  return (ipToInt(ip) & mask) === (ipToInt(base) & mask)
+/** Chiamata autenticata al backend; con il token scaduto si torna al login. */
+async function call(path: string, init: RequestInit = {}): Promise<Response> {
+  const { token } = await getSession()
+  const response = await backendFetch(path, { ...init, token })
+  if (response.status === 401) redirect('/login?scaduta=1')
+  return response
 }
 
-export type ScanResult = { ok: true; snapshot: Snapshot } | { ok: false; error: string }
+/** Errore di rete → messaggio leggibile; gli altri errori (compreso il redirect) proseguono. */
+function unavailable(error: unknown): string {
+  if (error instanceof BackendUnavailable) return UNAVAILABLE
+  throw error
+}
 
-/** Scansione manuale (EI "avvio scansione manuale"): accetta solo bersagli nelle sottoreti autorizzate (RNF-5). */
-export async function runManualScan(rawTarget: string, profile: ScanProfile): Promise<ScanResult> {
-  await getSession()
-  const target = rawTarget.trim()
-  if (!target) return { ok: false, error: 'Inserisci un indirizzo IP o un hostname.' }
+const json = (body: unknown): RequestInit => ({ body: JSON.stringify(body) })
 
-  const known = hosts.find((host) => host.ip === target || host.hostname === target)
-  const ip = known?.ip ?? target
-  if (!IPV4.test(ip)) return { ok: false, error: `"${target}" non è un indirizzo IPv4 né un host conosciuto.` }
+export type ScanResult = { ok: true; job: ScanJob } | { ok: false; error: string }
 
-  const settings = await getSettings()
-  if (!settings.targetSubnets.some((cidr) => inSubnet(ip, cidr))) {
-    return { ok: false, error: `${ip} è fuori dalle sottoreti autorizzate (${settings.targetSubnets.join(', ')}).` }
-  }
-
-  // Simula la durata di una scansione Nmap.
-  await new Promise((resolve) => setTimeout(resolve, 1200))
-
-  const [latest] = await getSnapshots()
-  const previous = latest.hosts.find((host) => host.ip === ip)
-  const scan = previous
-    ? { ...previous, ports: profile === 'rapida' ? previous.ports.filter((port) => port.port < 10000) : previous.ports }
-    : { ip, status: 'offline' as const, latencyMs: null, ports: [] }
-
-  return {
-    ok: true,
-    snapshot: {
-      id: `M-${Date.now().toString(36).toUpperCase()}`,
-      takenAt: new Date().toISOString(),
-      kind: 'manuale',
-      profile,
-      target: ip,
-      durationS: profile === 'completa' ? 96.4 : profile === 'servizi' ? 8.7 : 2.4,
-      hosts: [scan],
-    },
+/**
+ * Scansione manuale (EI "avvio scansione manuale"). Il backend accetta solo bersagli dentro le
+ * sottoreti autorizzate (RNF-5) e risponde subito con l'id del job: la scansione è asincrona.
+ */
+export async function runManualScan(target: string, profile: ScanProfile): Promise<ScanResult> {
+  if (!target.trim()) return { ok: false, error: 'Inserisci un indirizzo IP o un hostname.' }
+  try {
+    const response = await call('/scans', { method: 'POST', ...json({ target: target.trim(), profile }) })
+    if (response.status === 202) return { ok: true, job: (await response.json()) as ScanJob }
+    return { ok: false, error: await errorDetail(response, `Scansione non avviata (errore ${response.status}).`) }
+  } catch (error) {
+    return { ok: false, error: unavailable(error) }
   }
 }
 
-export type SaveResult = { ok: true; settings: Settings } | { ok: false; errors: Partial<Record<keyof Settings, string>> }
+/** Stato di una scansione manuale; quando è completata aggiorna i dati della pagina. */
+export async function getScanJob(id: string): Promise<ScanResult> {
+  try {
+    const response = await call(`/scans/${encodeURIComponent(id)}`)
+    if (!response.ok) return { ok: false, error: await errorDetail(response, `Stato non disponibile (errore ${response.status}).`) }
+    const job = (await response.json()) as ScanJob
+    if (job.status === 'completata') refresh()
+    return { ok: true, job }
+  } catch (error) {
+    return { ok: false, error: unavailable(error) }
+  }
+}
 
-/** Salvataggio delle impostazioni con validazione lato server. */
+export type SaveResult =
+  | { ok: true; settings: Settings }
+  | { ok: false; errors: Partial<Record<keyof Settings, string>>; message?: string }
+
+/** Salvataggio delle impostazioni: il backend valida ogni campo e riallinea subito gli scanner. */
 export async function saveSettings(input: Settings): Promise<SaveResult> {
-  await getSession()
-  const errors: Partial<Record<keyof Settings, string>> = {}
-  if (!Number.isInteger(input.intervalMin) || input.intervalMin < 5 || input.intervalMin > 1440) errors.intervalMin = 'Intervallo tra 5 e 1440 minuti.'
-  if (input.targetSubnets.length === 0) errors.targetSubnets = 'Indica almeno una sottorete.'
-  else if (input.targetSubnets.some((cidr) => !CIDR.test(cidr))) errors.targetSubnets = 'Usa la notazione CIDR, ad es. 192.168.1.0/24.'
-  if (!SEVERITY_ORDER.includes(input.notifyThreshold)) errors.notifyThreshold = 'Soglia non valida.'
-  if (!input.notifyTarget.trim()) errors.notifyTarget = 'Indica il destinatario delle notifiche.'
-  if (!input.ollamaModel.trim()) errors.ollamaModel = 'Indica il modello Ollama.'
-  if (!Number.isInteger(input.retentionDays) || input.retentionDays < 1 || input.retentionDays > 90) errors.retentionDays = 'Massimo 90 giorni (GDPR).'
+  try {
+    const response = await call('/settings', { method: 'PUT', ...json(input) })
+    if (response.ok) {
+      refresh()
+      return { ok: true, settings: (await response.json()) as Settings }
+    }
+    if (response.status === 422) {
+      const body = await response.json().catch(() => null)
+      if (body?.errors) return { ok: false, errors: body.errors }
+    }
+    return { ok: false, errors: {}, message: `Impostazioni non salvate (errore ${response.status}).` }
+  } catch (error) {
+    return { ok: false, errors: {}, message: unavailable(error) }
+  }
+}
 
-  if (Object.keys(errors).length) return { ok: false, errors }
-  // TODO: inviare al backend (PUT /settings). Per ora le impostazioni non vengono salvate davvero.
-  return { ok: true, settings: input }
+export type IncidentResult = { ok: true; incident: Incident } | { ok: false; error: string }
+
+/** Cambio di stato di un incident: aperto → in analisi → risolto. */
+export async function updateIncidentStatus(id: string, status: IncidentStatus): Promise<IncidentResult> {
+  try {
+    const response = await call(`/incidents/${encodeURIComponent(id)}`, { method: 'PATCH', ...json({ status }) })
+    if (!response.ok) return { ok: false, error: await errorDetail(response, `Stato non aggiornato (errore ${response.status}).`) }
+    refresh()
+    return { ok: true, incident: (await response.json()) as Incident }
+  } catch (error) {
+    return { ok: false, error: unavailable(error) }
+  }
+}
+
+export type PasswordState = { ok: boolean; message: string } | undefined
+
+/** Cambio password: il backend revoca le sessioni precedenti e rilascia un nuovo token. */
+export async function changePassword(_previous: PasswordState, formData: FormData): Promise<PasswordState> {
+  const currentPassword = String(formData.get('currentPassword') ?? '')
+  const newPassword = String(formData.get('newPassword') ?? '')
+  if (!currentPassword || !newPassword) return { ok: false, message: 'Compila tutti i campi.' }
+  if (newPassword !== formData.get('confirmPassword')) return { ok: false, message: 'Le due nuove password non coincidono.' }
+  try {
+    const response = await call('/auth/password', { method: 'POST', ...json({ currentPassword, newPassword }) })
+    if (!response.ok) return { ok: false, message: await errorDetail(response, `Password non cambiata (errore ${response.status}).`) }
+    const session = (await response.json()) as { token: string; expiresAt: string }
+    await setSessionCookie(session.token, session.expiresAt)
+    return { ok: true, message: 'Password cambiata: le altre sessioni aperte sono state chiuse.' }
+  } catch (error) {
+    return { ok: false, message: unavailable(error) }
+  }
 }

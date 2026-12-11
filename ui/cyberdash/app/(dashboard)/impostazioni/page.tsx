@@ -1,8 +1,10 @@
+import { PasswordForm } from '@/components/password-form'
 import { SettingsForm } from '@/components/settings-form'
 import { getSettings } from '@/lib/api'
+import { getCurrentUser } from '@/lib/auth'
 
 export default async function SettingsPage() {
-  const settings = await getSettings()
+  const [settings, user] = await Promise.all([getSettings(), getCurrentUser()])
   return (
     <div className="content">
       <div className="intro">
@@ -13,6 +15,7 @@ export default async function SettingsPage() {
         </div>
       </div>
       <SettingsForm initial={settings} />
+      <PasswordForm username={user.username} />
     </div>
   )
 }

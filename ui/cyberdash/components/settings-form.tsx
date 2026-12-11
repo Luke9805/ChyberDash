@@ -15,20 +15,25 @@ export function SettingsForm({ initial }: { initial: Settings }) {
   const [errors, setErrors] = useState<Partial<Record<keyof Settings, string>>>({})
   const [saving, setSaving] = useState(false)
   const [saved, setSaved] = useState(false)
+  const [message, setMessage] = useState<string | null>(null)
 
   const set = <K extends keyof Settings>(key: K, value: Settings[K]) => setValues((current) => ({ ...current, [key]: value }))
 
   async function onSubmit(event: FormEvent) {
     event.preventDefault()
     setSaving(true)
+    setMessage(null)
     const result = await saveSettings({ ...values, targetSubnets: subnets.split(/[\s,]+/).filter(Boolean) })
     setSaving(false)
     if (!result.ok) {
       setErrors(result.errors)
+      setMessage(result.message ?? 'Impostazioni non salvate: controlla i campi evidenziati.')
       return
     }
     setErrors({})
+    // Il backend normalizza le reti (ad es. 192.168.1.7/24 → 192.168.1.0/24).
     setValues(result.settings)
+    setSubnets(result.settings.targetSubnets.join('\n'))
     setSaved(true)
     window.setTimeout(() => setSaved(false), 2200)
   }
@@ -50,7 +55,7 @@ export function SettingsForm({ initial }: { initial: Settings }) {
             <label className="field">
               <span>Sottoreti autorizzate</span>
               <textarea value={subnets} onChange={(e) => setSubnets(e.target.value)} spellCheck={false} />
-              {errors.targetSubnets ? <small className="error">{errors.targetSubnets}</small> : <small>Una per riga, in notazione CIDR. Gli scanner non possono uscire da queste reti, nemmeno con le scansioni manuali.</small>}
+              {errors.targetSubnets ? <small className="error">{errors.targetSubnets}</small> : <small>Una per riga, in notazione CIDR. Gli scanner non possono uscire da queste reti, nemmeno con le scansioni manuali. Nessuna rete = scansioni sospese.</small>}
             </label>
           </div>
         </section>
@@ -67,6 +72,7 @@ export function SettingsForm({ initial }: { initial: Settings }) {
                   </button>
                 ))}
               </div>
+              {errors.notifyThreshold && <small className="error">{errors.notifyThreshold}</small>}
               <small>Si ricevono notifiche solo per gli incident di gravità {SEVERITY_LABEL[values.notifyThreshold].toLowerCase()} o superiore, per evitare troppi avvisi.</small>
             </div>
             <label className="field">
@@ -74,6 +80,7 @@ export function SettingsForm({ initial }: { initial: Settings }) {
               <select value={values.notifyChannel} onChange={(e) => set('notifyChannel', e.target.value as NotifyChannel)}>
                 {(Object.keys(CHANNEL_LABEL) as NotifyChannel[]).map((channel) => <option key={channel} value={channel}>{CHANNEL_LABEL[channel]}</option>)}
               </select>
+              {errors.notifyChannel && <small className="error">{errors.notifyChannel}</small>}
             </label>
             <label className="field">
               <span>{CHANNEL_HINT[values.notifyChannel]}</span>
@@ -110,8 +117,10 @@ export function SettingsForm({ initial }: { initial: Settings }) {
       </div>
 
       <div className="form-actions">
-        <span className="panel-note" style={{ margin: 0 }}><Icon name="lock" size={12} /> Solo gli utenti autenticati possono modificare le soglie.</span>
-        <button type="button" className="compare-button" onClick={() => { setValues(initial); setSubnets(initial.targetSubnets.join('\n')); setErrors({}) }}>Annulla</button>
+        {message
+          ? <span className="command-hint error" role="alert" style={{ margin: 0 }}>{message}</span>
+          : <span className="panel-note" style={{ margin: 0 }}><Icon name="lock" size={12} /> Solo gli utenti autenticati possono modificare le soglie.</span>}
+        <button type="button" className="compare-button" onClick={() => { setValues(initial); setSubnets(initial.targetSubnets.join('\n')); setErrors({}); setMessage(null) }}>Annulla</button>
         <button type="submit" className="run-button" disabled={saving}>
           {saving ? <span className="spinner" /> : <Icon name="check" size={16} />} Salva impostazioni
         </button>

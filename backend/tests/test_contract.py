@@ -33,6 +33,7 @@ CONTRACT = {
     "PipelineStage": schemas.PipelineStageOut,
     "PipelineRun": schemas.PipelineRunOut,
     "EngineStatus": schemas.EngineStatusOut,
+    "ScanJob": schemas.ScanJobOut,
 }
 
 

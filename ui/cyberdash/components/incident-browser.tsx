@@ -2,7 +2,8 @@
 
 import Link from 'next/link'
 import { usePathname, useRouter, useSearchParams } from 'next/navigation'
-import { useState } from 'react'
+import { useState, useTransition } from 'react'
+import { updateIncidentStatus } from '@/app/actions'
 import { formatDateTime } from '@/lib/format'
 import { SEVERITY_LABEL, SEVERITY_ORDER, severityRank } from '@/lib/severity'
 import type { HostDiff, Incident, IncidentStatus, PipelineRun, Severity } from '@/lib/types'
@@ -41,6 +42,8 @@ export function IncidentBrowser({ incidents, context }: Props) {
   const [severityFilter, setSeverityFilter] = useState<Severity | 'tutte'>('tutte')
   const [showResolved, setShowResolved] = useState(true)
   const [copied, setCopied] = useState(false)
+  const [statusError, setStatusError] = useState<string | null>(null)
+  const [saving, startSaving] = useTransition()
 
   const withStatus = incidents.map((incident) => ({ ...incident, status: statusOverride[incident.id] ?? incident.status }))
   const sorted = [...withStatus].sort((a, b) => Number(a.status === 'risolto') - Number(b.status === 'risolto') || severityRank(b.severity) - severityRank(a.severity))
@@ -49,6 +52,22 @@ export function IncidentBrowser({ incidents, context }: Props) {
   const selectedId = params.get('id')
   const incident = withStatus.find((item) => item.id === selectedId) ?? visible[0] ?? sorted[0]
   const ctx = incident ? context[incident.id] : undefined
+
+  /** Cambio di stato salvato sul backend; in caso di errore si torna allo stato precedente. */
+  function changeStatus(id: string, status: IncidentStatus) {
+    setStatusError(null)
+    setStatusOverride((current) => ({ ...current, [id]: status }))
+    startSaving(async () => {
+      const result = await updateIncidentStatus(id, status)
+      if (!result.ok) setStatusError(result.error)
+      // Dopo il salvataggio la pagina riceve i dati aggiornati: l'override non serve più.
+      setStatusOverride((current) => {
+        const next = { ...current }
+        delete next[id]
+        return next
+      })
+    })
+  }
 
   function select(id: string) {
     router.replace(`${pathname}?id=${id}`, { scroll: false })
@@ -124,7 +143,8 @@ export function IncidentBrowser({ incidents, context }: Props) {
                   <select
                     aria-label="Stato dell'incident"
                     value={incident.status}
-                    onChange={(event) => setStatusOverride((current) => ({ ...current, [incident.id]: event.target.value as IncidentStatus }))}
+                    onChange={(event) => changeStatus(incident.id, event.target.value as IncidentStatus)}
+                    disabled={saving}
                     style={{ height: 31, color: '#c6d1cc', background: '#121715', border: '1px solid #29312d', borderRadius: 6, padding: '0 8px', fontSize: 11 }}
                   >
                     {STATUSES.map((status) => <option key={status} value={status}>Stato: {status}</option>)}
@@ -132,6 +152,7 @@ export function IncidentBrowser({ incidents, context }: Props) {
                 </div>
               </header>
 
+              {statusError && <p className="command-hint error" role="alert" style={{ margin: '10px 18px 0' }}>{statusError}</p>}
               <div className="detail-section">
                 <div className="section-heading"><div><p className="eyebrow">Valutazione dell&apos;LLM locale</p><h2>Cosa fare</h2></div></div>
                 <div className="llm-box">

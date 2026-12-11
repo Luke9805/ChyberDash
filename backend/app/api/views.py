@@ -1,6 +1,6 @@
 """Viste composte per la dashboard: confronto tra snapshot, stato della pipeline, riepilogo host.
 
-Prima queste viste erano calcolate dalla UI sui dati finti (ui/cyberdash/lib/diff.ts e pipeline.ts);
+Prima queste viste erano calcolate dalla UI sui dati finti (lib/diff.ts e lib/pipeline.ts, ora rimosso);
 ora la sorgente di verità è il backend, che conosce anche lo stato reale di Nikto, CVE e LLM.
 """
 
@@ -93,7 +93,7 @@ def _plural(count: int, one: str, many: str) -> str:
 
 
 def pipeline_out(snapshot: models.Snapshot, diff: SnapshotDiff, incidents: list[models.Incident], threshold: str) -> PipelineRunOut:
-    """Stato di ogni fase per uno snapshot (RS-1.3, RS-1.4): stesse regole di ui/cyberdash/lib/pipeline.ts."""
+    """Stato di ogni fase per uno snapshot (RS-1.3, RS-1.4), secondo le regole di app/pipeline.py."""
     stages = [_stage("Nmap", "ok", f"{_plural(len(snapshot.hosts), 'host', 'host')} · {snapshot.duration_s:.1f} s")]
     skipped = lambda *names_notes: [_stage(name, "saltata", note) for name, note in names_notes]  # noqa: E731
 

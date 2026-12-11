@@ -147,8 +147,8 @@ Se Nikto fallisce o non risponde entro `NIKTO_TIMEOUT_S`, l'incident prosegue se
 (`rapida` = `-sV -F`, `servizi` = `-sV`, `completa` = `-sV -p-`) e rifiutano bersagli che iniziano con `-` o contengono
 caratteri di shell. Il backend accetta scansioni manuali solo su IP o reti CIDR **dentro** le sottoreti autorizzate.
 
-**Autorizzare una sottorete.** Di default nessuna rete viene scansionata. Finché la pagina Impostazioni della dashboard
-non è collegata (Fase 9), si usa l'API (il corpo contiene tutte le impostazioni, come in `GET /settings`):
+**Autorizzare una sottorete.** Di default nessuna rete viene scansionata. Si fa dalla pagina **Impostazioni** della
+dashboard oppure con l'API (il corpo contiene tutte le impostazioni, come in `GET /settings`):
 ```bash
 curl -X PUT localhost:18000/settings -H "$AUTH" -H 'content-type: application/json' -d '{"intervalMin": 30,
   "targetSubnets": ["172.18.0.0/16"], "notifyThreshold": "alta", "notifyChannel": "email",
@@ -168,16 +168,21 @@ il JSON ha gli stessi campi (camelCase) di `ui/cyberdash/lib/types.ts`, verifica
 | `GET /settings`, `PUT /settings` | `getSettings()`, `saveSettings()` | Errori 422 campo per campo: `{"errors": {"intervalMin": "..."}}`. Il salvataggio aggiorna subito `scan.json` |
 | `GET /hosts` | `getHosts()` | Ultima scansione di ogni host; `warning` = online con incident aperti |
 | `PATCH /hosts/{ip}` | ruolo dell'host | `{"role": "File server"}` |
-| `GET /snapshots?limit=50`, `GET /snapshots/S-12` | `getSnapshots()` | Dal più recente |
-| `GET /history?limit=20` | `getHistory()` | Snapshot + confronto + stato reale di ogni fase della pipeline + incident |
+| `GET /snapshots?limit=50`, `GET /snapshots/S-12` | `getSnapshots()` (ultimi 100) | Dal più recente |
+| `GET /history?limit=20` | `getHistory()` (ultimi 100) | Snapshot + confronto + stato reale di ogni fase della pipeline + incident |
 | `GET /incidents`, `GET /incidents/INC-0001` | `getIncidents()` | Solo incident completi; filtri `status`, `host`; `pending=true` include quelli in analisi |
-| `PATCH /incidents/INC-0001` | cambio di stato | `{"status": "in analisi"}` |
+| `PATCH /incidents/INC-0001` | `updateIncidentStatus()` | `{"status": "in analisi"}` |
 | `POST /scans` | `runManualScan()` | `{"target": "192.168.1.20", "profile": "rapida"}` → 202 con l'id del job; IP, CIDR o hostname già noto, solo dentro le sottoreti autorizzate |
-| `GET /scans/{id}` | avanzamento | `in coda` → `in corso` → `completata` (con `snapshotId`) o `fallita` |
+| `GET /scans/{id}` | `getScanJob()` | `in coda` → `in corso` → `completata` (con `snapshotId`) o `fallita` |
 | `GET /engine` | `getEngineStatus()` | Stato da heartbeat degli scanner e da Ollama: il backend non accede al socket Docker |
 
 La scansione manuale è **asincrona**: Nmap può durare minuti, quindi `POST /scans` restituisce subito l'id del job e
-la dashboard ne segue lo stato.
+la dashboard chiede lo stato ogni 2 secondi ("in coda", "in corso"); quando lo snapshot è importato aggiorna la pagina
+e apre l'host scansionato. Anche `POST /auth/password` (cambio password) è usato dalla pagina Impostazioni.
+
+La dashboard non accede mai al database: i Server Component leggono i dati con `lib/api.ts` e le modifiche passano
+dalle Server Action di `app/actions.ts`, sempre con il token della sessione. Il browser non parla direttamente col
+backend. Con un database vuoto la Panoramica mostra i passi per iniziare.
 
 ## Accesso alla dashboard e alle API
 Solo gli amministratori autenticati vedono i dati e cambiano le impostazioni (RS-3.1).
@@ -207,7 +212,7 @@ Avviare la dashboard in sviluppo (finché non ha un container, Fase 10), con il 
 cd ui/cyberdash && npm install
 CYBERDASH_API_URL=http://127.0.0.1:18000 npm run dev    # http://localhost:3000 → login
 ```
-Per ora le pagine mostrano ancora i dati dimostrativi: il collegamento alle API arriva con la Fase 9.
+Se il backend è spento, il login mostra "Il backend non risponde" e le pagine una schermata d'errore con **Riprova**.
 
 **Gestione utenti** (da riga di comando, dentro il container):
 ```bash
@@ -332,6 +337,8 @@ docker compose down -v     # ATTENZIONE: cancella anche i volumi, modelli compre
 | Login: "Troppi tentativi falliti" | Blocco dopo 5 errori: attendere 15 minuti o riavviare il backend (il contatore è in memoria) |
 | Login: "Il backend non risponde" | Backend spento o `CYBERDASH_API_URL` sbagliato nella dashboard |
 | Backend non parte: `AUTH_SECRET deve avere almeno 32 caratteri` | Generarne una con `openssl rand -base64 48` o lasciarla vuota |
+| Dashboard: "Dati non disponibili" | Backend spento o `CYBERDASH_API_URL` sbagliato: `docker compose ps`, poi **Riprova** |
+| Scansione manuale ferma su "in coda" | `scanner-nmap` non è in esecuzione o sta facendo una scansione lunga: `docker compose logs scanner-nmap` |
 | Le API rispondono `401 Accesso richiesto` | Manca l'header `Authorization: Bearer <token>` (vedi il passo 3) |
 | `401 Sessione scaduta` / `non più valida` | Token scaduto o password cambiata: rifare il login |
 | `/ai/test`: errore 404 da Ollama | Modello non scaricato o nome diverso: `ollama list` e `ollama pull` |

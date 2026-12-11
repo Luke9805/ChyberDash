@@ -1,18 +1,14 @@
-// Layer di accesso ai dati usato dai Server Component.
-// Oggi restituisce i dati dimostrativi di mock-data.ts; quando il backend Python
-// esporrà le sue API basterà sostituire il corpo delle funzioni con una fetch, ad esempio:
-//   const res = await fetch(`${process.env.CYBERDASH_API_URL}/incidents`)
-//   return (await res.json()) as Incident[]
-//
-// Ogni funzione verifica prima la sessione (getSession): senza login non si leggono dati,
-// anche se una pagina venisse richiesta senza passare dal Proxy.
+// Layer di accesso ai dati usato dai Server Component: legge dal backend FastAPI.
+// Ogni funzione verifica prima la sessione (getSession) e inoltra il token: senza login non si
+// leggono dati, anche se una pagina venisse richiesta senza passare dal Proxy.
+// React cache() evita di ripetere la stessa chiamata nella stessa richiesta (ad es. le impostazioni
+// lette sia dal layout sia dalla pagina).
 
 import 'server-only'
+import { redirect } from 'next/navigation'
+import { cache } from 'react'
 import { getSession } from './auth'
-import { diffSnapshots } from './diff'
-import * as mock from './mock-data'
-import { buildPipeline } from './pipeline'
-import { maxSeverity } from './severity'
+import { backendFetch } from './backend'
 import type { EngineStatus, HostOverview, Incident, PipelineRun, Settings, Snapshot, SnapshotDiff } from './types'
 
 export type HistoryEntry = {
@@ -25,49 +21,29 @@ export type HistoryEntry = {
   incidents?: Incident[]
 }
 
-export async function getSettings(): Promise<Settings> {
-  await getSession()
-  return mock.settings
+/** Quanti snapshot caricare: bastano per lo storico recente e per i confronti tra scansioni di un host. */
+const SNAPSHOT_LIMIT = 100
+
+async function get<T>(path: string): Promise<T> {
+  const { token } = await getSession()
+  const response = await backendFetch(path, { token })
+  if (response.status === 401) redirect('/login?scaduta=1')
+  if (!response.ok) throw new Error(`Il backend ha risposto ${response.status} su GET ${path}.`)
+  return (await response.json()) as T
 }
 
-export async function getEngineStatus(): Promise<EngineStatus[]> {
-  await getSession()
-  return mock.engineStatus
-}
+export const getSettings = cache(() => get<Settings>('/settings'))
+
+export const getEngineStatus = cache(() => get<EngineStatus[]>('/engine'))
 
 /** Snapshot dal più recente al più vecchio. */
-export async function getSnapshots(): Promise<Snapshot[]> {
-  await getSession()
-  return mock.snapshots
-}
+export const getSnapshots = cache(() => get<Snapshot[]>(`/snapshots?limit=${SNAPSHOT_LIMIT}`))
 
-export async function getIncidents(): Promise<Incident[]> {
-  await getSession()
-  return mock.incidents
-}
+/** Incident completi (con il report dell'LLM), dal più recente. */
+export const getIncidents = cache(() => get<Incident[]>('/incidents'))
 
-/** Stato corrente degli host, ricavato dall'ultimo snapshot. */
-export async function getHosts(): Promise<HostOverview[]> {
-  await getSession()
-  const [latest] = mock.snapshots
-  return mock.hosts.map((host) => {
-    const scan = latest.hosts.find((item) => item.ip === host.ip)!
-    const open = mock.incidents.filter((incident) => incident.host === host.ip && incident.status !== 'risolto')
-    const lastSeen = mock.snapshots.find((snapshot) => snapshot.hosts.some((item) => item.ip === host.ip && item.status !== 'offline'))?.takenAt ?? latest.takenAt
-    // Nmap rileva solo online/offline: "attenzione" indica un host raggiungibile con incident aperti.
-    const status = scan.status === 'online' && open.length > 0 ? 'warning' : scan.status
-    return { ...host, ...scan, status, lastSeen, openIncidents: open.length, maxSeverity: maxSeverity(open.map((incident) => incident.severity)) }
-  })
-}
+/** Stato corrente degli host, dall'ultima scansione di ciascuno. */
+export const getHosts = cache(() => get<HostOverview[]>('/hosts'))
 
 /** Storico delle scansioni con il confronto rispetto allo snapshot precedente (RS-1.2, RS-1.3). */
-export async function getHistory(): Promise<HistoryEntry[]> {
-  await getSession()
-  const settings = await getSettings()
-  return mock.snapshots.map((snapshot, index) => {
-    const previous = mock.snapshots[index + 1] ?? null
-    const diff = diffSnapshots(previous, snapshot)
-    const incident = mock.incidents.find((item) => item.snapshotId === snapshot.id)
-    return { snapshot, diff, incident, pipeline: buildPipeline(snapshot, diff, incident, settings.notifyThreshold) }
-  })
-}
+export const getHistory = cache(() => get<HistoryEntry[]>(`/history?limit=${SNAPSHOT_LIMIT}`))

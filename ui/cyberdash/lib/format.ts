@@ -7,6 +7,9 @@ const time = new Intl.DateTimeFormat('it-IT', { timeZone: 'Europe/Rome', hour: '
 export const formatDateTime = (iso: string) => dateTime.format(new Date(iso)).replace(',', '')
 export const formatTime = (iso: string) => time.format(new Date(iso))
 
+/** Latenza misurata da Nmap: sulle reti locali spesso sotto il millisecondo. */
+export const formatLatency = (ms: number | null | undefined) => (ms == null ? '—' : ms < 1 ? '<1 ms' : `${Math.round(ms)} ms`)
+
 export const PROFILE_LABEL: Record<ScanProfile, string> = {
   rapida: 'Rapida (-F)',
   servizi: 'Rilevamento servizi (-sV)',

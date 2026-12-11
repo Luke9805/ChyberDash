@@ -38,7 +38,7 @@ export function HistoryTimeline({ entries, hosts, retentionDays }: { entries: Hi
       <div className="toolbar">
         <select value={hostFilter} onChange={(event) => setHostFilter(event.target.value)} aria-label="Filtra per host">
           <option value="tutti">Tutti gli host</option>
-          {hosts.map((host) => <option key={host.ip} value={host.ip}>{host.ip} · {host.hostname}</option>)}
+          {hosts.map((host) => <option key={host.ip} value={host.ip}>{host.ip}{host.hostname ? ` · ${host.hostname}` : ''}</option>)}
         </select>
         <button className={`compare-button ${onlyChanges ? 'active' : ''}`} onClick={() => setOnlyChanges((value) => !value)}>
           <Icon name="diff" size={16} /> {onlyChanges ? 'Mostra tutti gli snapshot' : 'Solo variazioni'}
@@ -68,11 +68,12 @@ export function HistoryTimeline({ entries, hosts, retentionDays }: { entries: Hi
                     <small>{entry.snapshot.id} · {formatDateTime(entry.snapshot.takenAt)} · {entry.snapshot.kind} · {PROFILE_LABEL[entry.snapshot.profile]} · {entry.snapshot.target}</small>
                   </div>
                   <div className="toolbar">
-                    {entry.incident && (
-                      <Link className="text-link" href={`/incident?id=${entry.incident.id}`}>
-                        <SeverityPill level={entry.incident.severity} /> {entry.incident.id}
+                    {/* Uno snapshot può generare più incident (uno per host con servizi nuovi). */}
+                    {(entry.incidents ?? (entry.incident ? [entry.incident] : [])).map((incident) => (
+                      <Link key={incident.id} className="text-link" href={`/incident?id=${incident.id}`}>
+                        <SeverityPill level={incident.severity} /> {incident.id}
                       </Link>
-                    )}
+                    ))}
                     <button className="mini-button" onClick={() => setExpanded(open ? null : entry.snapshot.id)} aria-label="Mostra la pipeline" aria-expanded={open} style={{ width: 'auto', padding: '0 8px', fontSize: 10 }}>
                       {open ? 'Nascondi' : 'Pipeline'}
                     </button>

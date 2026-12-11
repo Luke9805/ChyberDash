@@ -1,6 +1,6 @@
 """Regole che decidono cosa fare dopo il confronto tra snapshot.
 
-Seguono i requisiti della relazione (stesse regole di ui/cyberdash/lib/pipeline.ts):
+Seguono i requisiti della relazione (la dashboard le mostra tramite GET /history):
 - RS-1.3: nessuna variazione → si aggiorna solo lo storico, niente Nikto né LLM;
 - RS-1.4: porta web aperta o modificata → scansione mirata con Nikto;
           porta non web → direttamente alla correlazione CVE;

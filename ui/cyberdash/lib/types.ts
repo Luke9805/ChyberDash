@@ -128,6 +128,18 @@ export type PipelineRun = {
   stages: PipelineStage[]
 }
 
+export type ScanJobStatus = 'in coda' | 'in corso' | 'completata' | 'fallita'
+
+/** Scansione manuale accodata dalla dashboard: asincrona, lo stato si segue finché non è importata. */
+export type ScanJob = {
+  id: string
+  target: string
+  profile: ScanProfile
+  status: ScanJobStatus
+  /** Snapshot creato, quando la scansione è completata. */
+  snapshotId?: string | null
+}
+
 export type NotifyChannel = 'email' | 'telegram' | 'webhook'
 
 export type Settings = {

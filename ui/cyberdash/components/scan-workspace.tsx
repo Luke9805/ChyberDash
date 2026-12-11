@@ -2,12 +2,12 @@
 
 import Link from 'next/link'
 import { usePathname, useRouter, useSearchParams } from 'next/navigation'
-import { type FormEvent, useMemo, useRef, useState } from 'react'
-import { runManualScan } from '@/app/actions'
+import { type FormEvent, useEffect, useMemo, useRef, useState } from 'react'
+import { getScanJob, runManualScan } from '@/app/actions'
 import { diffHost } from '@/lib/diff'
-import { formatDateTime, nmapOutput, PROFILE_LABEL, portVersion } from '@/lib/format'
+import { formatDateTime, formatLatency, nmapOutput, PROFILE_LABEL, portVersion } from '@/lib/format'
 import { SEVERITY_LABEL } from '@/lib/severity'
-import type { HostOverview, HostScan, Incident, ScanProfile, Snapshot } from '@/lib/types'
+import type { HostOverview, HostScan, Incident, ScanJob, ScanProfile, Snapshot } from '@/lib/types'
 import { Icon } from './icon'
 import { DiffLines, ScoreRing, SeverityPill } from './ui'
 
@@ -19,17 +19,32 @@ type Props = {
 
 const STATUS_PILL = { online: 'Online', warning: 'Attenzione', offline: 'Offline' } as const
 
-export function ScanWorkspace({ hosts, snapshots: initialSnapshots, incidents }: Props) {
+/** Ogni quanto chiedere al backend lo stato di una scansione manuale. */
+const POLL_MS = 2000
+
+const isActive = (job: ScanJob | null) => job?.status === 'in coda' || job?.status === 'in corso'
+
+function jobMessage(job: ScanJob): string {
+  switch (job.status) {
+    case 'in coda': return `Scansione di ${job.target} in coda: scanner-nmap la avvia appena libero…`
+    case 'in corso': return `Scansione di ${job.target} in corso (${PROFILE_LABEL[job.profile]})…`
+    case 'completata': return `Scansione di ${job.target} completata: snapshot ${job.snapshotId}, confrontato con il precedente.`
+    case 'fallita': return `Scansione di ${job.target} fallita: host non raggiungibile o errore di Nmap (vedi data/status/ nel volume).`
+  }
+}
+
+export function ScanWorkspace({ hosts, snapshots, incidents }: Props) {
   const router = useRouter()
   const pathname = usePathname()
   const params = useSearchParams()
   const inputRef = useRef<HTMLInputElement>(null)
 
-  const [snapshots, setSnapshots] = useState(initialSnapshots)
   const [target, setTarget] = useState('')
   const [profile, setProfile] = useState<ScanProfile>('servizi')
-  const [running, setRunning] = useState(false)
+  const [submitting, setSubmitting] = useState(false)
+  const [job, setJob] = useState<ScanJob | null>(null)
   const [scanError, setScanError] = useState<string | null>(null)
+  const running = submitting || isActive(job)
   const [copied, setCopied] = useState(false)
   const [terminalOpen, setTerminalOpen] = useState(false)
   const [terminalTab, setTerminalTab] = useState<'nmap' | 'nikto'>('nmap')
@@ -37,8 +52,8 @@ export function ScanWorkspace({ hosts, snapshots: initialSnapshots, incidents }:
   const [compareIds, setCompareIds] = useState<string[]>([])
 
   // L'host selezionato vive nell'URL (?host=), così i link da Panoramica e Incident lo aprono direttamente.
-  const selectedIp = hosts.some((host) => host.ip === params.get('host')) ? params.get('host')! : hosts[0].ip
-  const host = hosts.find((item) => item.ip === selectedIp)!
+  const selectedIp = hosts.some((host) => host.ip === params.get('host')) ? params.get('host')! : hosts[0]?.ip
+  const host = hosts.find((item) => item.ip === selectedIp)
 
   /** Tutte le scansioni dell'host selezionato, dalla più recente. */
   const history = useMemo(
@@ -48,14 +63,19 @@ export function ScanWorkspace({ hosts, snapshots: initialSnapshots, incidents }:
     }),
     [snapshots, selectedIp],
   )
-  const [latest, previous] = history
-  const scan: HostScan = latest.scan
-  const diff = diffHost(previous?.scan, latest.scan)
+  // Un host visto l'ultima volta prima degli snapshot caricati: si mostra la sua ultima scansione nota.
+  const latest = history[0] ?? (host && {
+    snapshot: { id: '—', takenAt: host.lastSeen, kind: 'periodica', profile: 'servizi', target: host.ip, durationS: 0, hosts: [host] } satisfies Snapshot,
+    scan: host as HostScan,
+  })
+  const previous = history[1]
+  const scan: HostScan | undefined = latest?.scan
+  const diff = latest ? diffHost(previous?.scan, latest.scan) : null
 
   const hostIncidents = incidents.filter((incident) => incident.host === selectedIp)
   const incident = hostIncidents.find((item) => item.status !== 'risolto')
   const portSeverity = (port: number) => (incident?.ports.includes(port) ? incident.severity : null)
-  const rawNmap = nmapOutput(latest.snapshot, scan, host.hostname)
+  const rawNmap = latest && host ? nmapOutput(latest.snapshot, latest.scan, host.hostname) : ''
   const rawNikto = incident?.rawNikto
   const output = terminalTab === 'nikto' && rawNikto ? rawNikto : rawNmap
 
@@ -72,21 +92,54 @@ export function ScanWorkspace({ hosts, snapshots: initialSnapshots, incidents }:
     router.replace(`${pathname}?host=${ip}`, { scroll: false })
   }
 
+  // La scansione è asincrona: si chiede lo stato al backend finché non è completata o fallita.
+  // Quando è completata, l'azione aggiorna i dati della pagina (nuovo snapshot e host).
+  // Ogni risposta crea un nuovo oggetto job, quindi l'effetto si ripete finché il job è attivo.
+  useEffect(() => {
+    if (!job || !isActive(job)) return
+    let cancelled = false
+    const timer = window.setTimeout(async () => {
+      const result = await getScanJob(job.id)
+      if (cancelled) return
+      if (result.ok) setJob(result.job)
+      else {
+        setScanError(result.error)
+        setJob(null)
+      }
+    }, POLL_MS)
+    return () => {
+      cancelled = true
+      window.clearTimeout(timer)
+    }
+  }, [job])
+
+  // A scansione completata si apre l'host scansionato, se è un singolo IP già in elenco.
+  const doneTarget = job?.status === 'completata' ? job.target : null
+  useEffect(() => {
+    if (doneTarget && doneTarget !== selectedIp && hosts.some((item) => item.ip === doneTarget)) {
+      router.replace(`${pathname}?host=${doneTarget}`, { scroll: false })
+    }
+  }, [doneTarget, hosts, selectedIp, pathname, router])
+
   async function onRunScan(event: FormEvent) {
     event.preventDefault()
     if (running) return
-    setRunning(true)
+    const value = target.trim() || selectedIp
+    if (!value) {
+      setScanError('Inserisci un indirizzo IP, una rete CIDR o un hostname.')
+      return
+    }
+    setSubmitting(true)
     setScanError(null)
-    const result = await runManualScan(target || selectedIp, profile)
-    setRunning(false)
+    setJob(null)
+    const result = await runManualScan(value, profile)
+    setSubmitting(false)
     if (!result.ok) {
       setScanError(result.error)
       return
     }
-    setSnapshots((current) => [result.snapshot, ...current])
+    setJob(result.job)
     setTarget('')
-    const ip = result.snapshot.hosts[0].ip
-    if (hosts.some((item) => item.ip === ip)) selectHost(ip)
   }
 
   async function copyOutput() {
@@ -101,7 +154,7 @@ export function ScanWorkspace({ hosts, snapshots: initialSnapshots, incidents }:
 
   function openCompare() {
     // Di default confronta l'ultimo snapshot con quello precedente all'ultima variazione.
-    if (!compareMode && compareIds.length === 0 && previous) {
+    if (!compareMode && compareIds.length === 0 && previous && latest) {
       const changeIndex = hostLastChange ? history.findIndex((item) => item.snapshot.id === hostLastChange.id) : 0
       const before = history[changeIndex + 1] ?? previous
       setCompareIds([latest.snapshot.id, before.snapshot.id])
@@ -113,6 +166,43 @@ export function ScanWorkspace({ hosts, snapshots: initialSnapshots, incidents }:
   const compared = history.filter((item) => compareIds.includes(item.snapshot.id)).reverse()
   const compareDiff = compared.length === 2 ? diffHost(compared[0].scan, compared[1].scan) : null
   const compareOpened = compareDiff ? [...compareDiff.added, ...compareDiff.changed.map((change) => change.after)] : []
+
+  const commandForm = (
+    <>
+      <form className="command-card" onSubmit={onRunScan}>
+        <div className="target-field">
+          <span className="prompt">›</span>
+          <input ref={inputRef} value={target} onChange={(e) => setTarget(e.target.value)} placeholder={selectedIp ? `IP, rete CIDR o hostname (vuoto = ${selectedIp})` : 'IP, rete CIDR o hostname, ad es. 192.168.1.0/24'} aria-label="Host da scansionare" />
+          <select value={profile} onChange={(e) => setProfile(e.target.value as ScanProfile)} aria-label="Profilo di scansione">
+            {(Object.keys(PROFILE_LABEL) as ScanProfile[]).map((key) => <option key={key} value={key}>{PROFILE_LABEL[key]}</option>)}
+          </select>
+        </div>
+        <button className="run-button" type="submit" disabled={running}>
+          {running ? <span className="spinner" /> : <Icon name="play" size={17} />} {running ? (job?.status === 'in coda' ? 'In coda…' : 'Scansione…') : 'Avvia scansione'}
+        </button>
+      </form>
+      <p className={`command-hint ${scanError ? 'error' : ''}`}>
+        <span>{scanError ?? (job ? jobMessage(job) : 'Lo snapshot manuale viene confrontato con il precedente come quelli periodici.')}</span>
+        <span>Solo reti autorizzate</span>
+      </p>
+    </>
+  )
+
+  if (!host || !latest || !scan) {
+    return (
+      <div className="content">
+        <div className="intro">
+          <div>
+            <p className="eyebrow">Rilevamento topologia · Nmap</p>
+            <h1>Scansioni</h1>
+            <p>Nessun host ancora rilevato. Le scansioni periodiche partono dopo aver autorizzato almeno una sottorete nelle <Link className="text-link" href="/impostazioni">Impostazioni</Link>; puoi anche avviarne una manuale.</p>
+          </div>
+        </div>
+        {commandForm}
+        <footer className="page-footer"><span>CyberDash v0.1</span><span>Solo per reti autorizzate</span></footer>
+      </div>
+    )
+  }
 
   return (
     <section className="workspace">
@@ -148,7 +238,7 @@ export function ScanWorkspace({ hosts, snapshots: initialSnapshots, incidents }:
                   <span className={`status-dot ${item.maxSeverity ?? item.status}`} />
                   <span className="scan-copy">
                     <strong>{item.ip}</strong>
-                    <small>{item.hostname} · {item.status === 'offline' ? 'offline' : `${item.ports.length} porte aperte`}</small>
+                    <small>{item.hostname ?? item.role} · {item.status === 'offline' ? 'offline' : `${item.ports.length} porte aperte`}</small>
                   </span>
                   <Icon name="chevron" size={15} />
                 </button>
@@ -176,22 +266,7 @@ export function ScanWorkspace({ hosts, snapshots: initialSnapshots, incidents }:
           </div>
         </div>
 
-        <form className="command-card" onSubmit={onRunScan}>
-          <div className="target-field">
-            <span className="prompt">›</span>
-            <input ref={inputRef} value={target} onChange={(e) => setTarget(e.target.value)} placeholder={`Hostname o indirizzo IP (vuoto = ${selectedIp})`} aria-label="Host da scansionare" />
-            <select value={profile} onChange={(e) => setProfile(e.target.value as ScanProfile)} aria-label="Profilo di scansione">
-              {(Object.keys(PROFILE_LABEL) as ScanProfile[]).map((key) => <option key={key} value={key}>{PROFILE_LABEL[key]}</option>)}
-            </select>
-          </div>
-          <button className="run-button" type="submit" disabled={running}>
-            {running ? <span className="spinner" /> : <Icon name="play" size={17} />} {running ? 'Scansione…' : 'Avvia scansione'}
-          </button>
-        </form>
-        <p className={`command-hint ${scanError ? 'error' : ''}`}>
-          <span>{scanError ?? 'Lo snapshot manuale viene confrontato con il precedente come quelli periodici.'}</span>
-          <span>Solo reti autorizzate</span>
-        </p>
+        {commandForm}
 
         {compareMode ? (
           <section className="compare-panel">
@@ -209,7 +284,7 @@ export function ScanWorkspace({ hosts, snapshots: initialSnapshots, incidents }:
                     <div className="compare-stat"><span>Stato</span><strong>{STATUS_PILL[item.status]}</strong><em className="neutral">{index === 0 ? 'prima' : 'dopo'}</em></div>
                     <div className="compare-stat"><span>Porte aperte</span><strong>{item.ports.length}</strong><em className={delta < 0 ? 'improved' : delta === 0 ? 'neutral' : ''}>{index === 1 && delta !== 0 ? `${delta > 0 ? '+' : ''}${delta}` : '—'}</em></div>
                     <div className="compare-stat"><span>Servizi web</span><strong>{item.ports.filter((port) => port.isWeb).length}</strong><em className="neutral">—</em></div>
-                    <div className="compare-stat"><span>Latenza</span><strong>{item.latencyMs === null ? '—' : `${item.latencyMs} ms`}</strong><em className="neutral">—</em></div>
+                    <div className="compare-stat"><span>Latenza</span><strong>{formatLatency(item.latencyMs)}</strong><em className="neutral">—</em></div>
                   </article>
                 )
               })}
@@ -240,7 +315,7 @@ export function ScanWorkspace({ hosts, snapshots: initialSnapshots, incidents }:
                 <span className="host-icon"><Icon name="server" size={18} /></span>
                 <div>
                   <div><h2>{host.ip}{host.hostname ? ` · ${host.hostname}` : ''}</h2><span className={`live-pill ${scan.status}`}>{STATUS_PILL[scan.status]}</span></div>
-                  <p>{host.role} · {PROFILE_LABEL[latest.snapshot.profile]} · {scan.latencyMs === null ? 'nessuna risposta' : `${scan.latencyMs} ms di latenza`}</p>
+                  <p>{host.role || 'Ruolo non indicato'} · {PROFILE_LABEL[latest.snapshot.profile]} · {scan.latencyMs == null ? 'nessuna risposta' : `${formatLatency(scan.latencyMs)} di latenza`}</p>
                 </div>
               </div>
               <div className="result-actions">
