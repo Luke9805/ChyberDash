@@ -9,6 +9,7 @@ from fastapi import FastAPI
 from .cve.db import init_cve_db, make_cve_engine
 from .db import engine, init_db
 from .jobqueue import DATA_DIR
+from .llm import LlmWorker, OllamaClient
 from .watcher import QueueWatcher
 
 logging.basicConfig(level=logging.INFO, format="%(asctime)s %(levelname)s %(name)s: %(message)s")
@@ -25,7 +26,7 @@ async def lifespan(_app: FastAPI):
     cve_engine = make_cve_engine()
     init_cve_db(cve_engine)  # vuoto finché non si esegue python -m app.cve.update
     # Il watcher legge la coda su file degli scanner; WATCHER_ENABLED=0 lo disattiva (test, sviluppo).
-    task = None
+    tasks = []
     if os.environ.get("WATCHER_ENABLED", "1") != "0":
         watcher = QueueWatcher(
             engine,
@@ -33,9 +34,12 @@ async def lifespan(_app: FastAPI):
             cve_engine=cve_engine,
             nikto_timeout_s=float(os.environ.get("NIKTO_TIMEOUT_S", "1800")),
         )
-        task = asyncio.create_task(watcher.run_forever(float(os.environ.get("WATCHER_INTERVAL_S", "5"))))
+        tasks.append(asyncio.create_task(watcher.run_forever(float(os.environ.get("WATCHER_INTERVAL_S", "5")))))
+        # Valutazione LLM in un task separato: un'inferenza lunga non blocca l'import delle scansioni.
+        llm_worker = LlmWorker(engine, OllamaClient(OLLAMA_URL))
+        tasks.append(asyncio.create_task(llm_worker.run_forever()))
     yield
-    if task is not None:
+    for task in tasks:
         task.cancel()
         with suppress(asyncio.CancelledError):
             await task

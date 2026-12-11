@@ -76,6 +76,8 @@ export type CveMatch = {
   product: string
   version: string
   summary: string
+  /** Prima versione non vulnerabile secondo NVD, se nota. */
+  fixedVersion?: string
 }
 
 export type Mitigation = {

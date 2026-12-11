@@ -220,6 +220,14 @@ def test_find_cves(loaded, cpe, version, expected):
     assert [hit.cvss for hit in hits] == sorted((hit.cvss for hit in hits), reverse=True)
 
 
+def test_fixed_version_comes_from_nvd_ranges(loaded):
+    with loaded.connect() as connection:
+        nginx = {hit.cve_id: hit.fixed_in for hit in find_cves(connection, parse_cpe("cpe:/a:igor_sysoev:nginx"), "1.19.10")}
+        apache = find_cves(connection, parse_cpe("cpe:/a:apache:http_server"), "2.4.49")
+    assert nginx == {"CVE-2021-23017": "1.20.1", "CVE-2021-3618": "1.21.0"}
+    assert apache[0].fixed_in is None  # criterio su una versione esatta: NVD non dice quale la corregge
+
+
 def test_severity_bands():
     assert [severity_from_cvss(x) for x in (9.8, 7.0, 4.0, 3.9, None)] == ["critica", "alta", "media", "bassa", "bassa"]
     assert exceeds_threshold("critica", "alta") and not exceeds_threshold("media", "alta")
@@ -258,11 +266,13 @@ def run_lab(engine, data: Path, cve_engine) -> models.Incident:
 def test_watcher_attaches_cves(engine, loaded, tmp_path):
     incident = run_lab(engine, tmp_path / "data", loaded)
     assert incident.stage == "llm"
-    assert [(match.cve_id, match.product, match.version) for match in incident.cves] == [
-        ("CVE-2021-23017", "nginx", "1.19.10"),
-        ("CVE-2021-3618", "nginx", "1.19.10"),
+    assert [(match.cve_id, match.product, match.version, match.fixed_version) for match in incident.cves] == [
+        ("CVE-2021-23017", "nginx", "1.19.10", "1.20.1"),
+        ("CVE-2021-3618", "nginx", "1.19.10", "1.21.0"),
     ]
     assert incident.cves[0].severity == severity_from_cvss(incident.cves[0].cvss)
+    # Punteggio calcolato dal backend: CVSS 7.7 × 10 + 2 per la seconda CVE alta (Nikto qui è fallito).
+    assert (incident.score, incident.severity) == (79, "alta")
 
 
 def test_watcher_without_cve_database(engine, cve_engine, tmp_path):

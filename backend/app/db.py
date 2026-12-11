@@ -40,7 +40,8 @@ def init_db(target: Engine = engine) -> None:
     SQLModel.metadata.create_all(target)
     with Session(target) as session:
         if session.get(models.Settings, 1) is None:
-            session.add(models.Settings(id=1))
+            # Il modello iniziale viene dal .env (OLLAMA_MODEL); poi si cambia dalle impostazioni.
+            session.add(models.Settings(id=1, ollama_model=os.environ.get("OLLAMA_MODEL", models.Settings().ollama_model)))
             session.commit()
 
 

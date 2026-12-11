@@ -6,7 +6,8 @@ A ogni giro il watcher:
    e, se ci sono servizi nuovi, apre gli incident e scrive i job per Nikto;
 3. importa gli XML di Nikto e i job falliti, e chiude le attese troppo lunghe;
 4. fa avanzare gli incident che non aspettano più Nikto alla fase "cve";
-5. correla i servizi degli incident in fase "cve" con il database CVE offline e li passa alla fase "llm".
+5. correla i servizi degli incident in fase "cve" con il database CVE offline, calcola punteggio e
+   gravità (scoring.py) e li passa alla fase "llm", gestita da llm.LlmWorker.
 
 Gli XML importati finiscono in scans/archive/, quelli illeggibili in scans/failed/.
 """
@@ -31,6 +32,7 @@ from .models import utcnow
 from .parsers.nikto import NiktoParseError, parse_nikto_xml
 from .parsers.nmap import IncompleteScanError, NmapParseError, parse_nmap_xml
 from .pipeline import AnalysisTarget, PipelinePlan, plan_pipeline
+from .scoring import apply_score
 from .snapshots import save_scan
 
 log = logging.getLogger("cyberdash.watcher")
@@ -312,5 +314,6 @@ class QueueWatcher:
                     for incident in waiting:
                         report.cves[incident.id] = correlate_incident(session, connection, incident)
             for incident in waiting:
+                apply_score(incident)
                 incident.stage = "llm"
             session.commit()

@@ -112,6 +112,7 @@ class CveMatchOut(ApiModel):
     product: str
     version: str
     summary: str
+    fixed_version: Optional[str] = None
 
 
 class Mitigation(ApiModel):

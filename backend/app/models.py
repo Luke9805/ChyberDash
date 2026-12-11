@@ -147,6 +147,7 @@ class CveMatch(SQLModel, table=True):
     product: str
     version: str
     summary: str
+    fixed_version: Optional[str] = None  # prima versione corretta secondo NVD, se nota
 
     incident: Optional[Incident] = Relationship(back_populates="cves")
 

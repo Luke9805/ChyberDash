@@ -52,6 +52,7 @@ class CveHit:
     cvss: float | None
     summary: str
     published: str
+    fixed_in: str | None = None  # prima versione non vulnerabile, se NVD la indica (versionEndExcluding)
 
 
 def parse_cpe(value: str | None) -> Cpe | None:
@@ -99,8 +100,14 @@ def find_cves(connection: Connection, cpe: Cpe, version: str) -> list[CveHit]:
     ).all()
     hits: dict[str, CveHit] = {}
     for row in rows:
-        if row.cve_id not in hits and rule_matches(row, version):
-            hits[row.cve_id] = CveHit(cve_id=row.cve_id, cvss=row.cvss, summary=row.summary, published=row.published)
+        if not rule_matches(row, version):
+            continue
+        hit = hits.get(row.cve_id)
+        fixed = row.end_excl if row.version == "*" else None
+        if hit is None:
+            hits[row.cve_id] = CveHit(cve_id=row.cve_id, cvss=row.cvss, summary=row.summary, published=row.published, fixed_in=fixed)
+        elif fixed and (hit.fixed_in is None or versions.compare(fixed, hit.fixed_in) > 0):
+            hits[row.cve_id] = CveHit(cve_id=hit.cve_id, cvss=hit.cvss, summary=hit.summary, published=hit.published, fixed_in=fixed)
     return sorted(hits.values(), key=lambda hit: (hit.cvss or 0, hit.published), reverse=True)
 
 
@@ -145,6 +152,7 @@ def correlate_incident(session: Session, connection: Connection, incident: model
                     product=port.product or cpe.product,
                     version=version,
                     summary=hit.summary,
+                    fixed_version=hit.fixed_in,
                 )
             )
             found += 1
