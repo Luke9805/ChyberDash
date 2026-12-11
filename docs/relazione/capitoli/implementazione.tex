@@ -1,0 +1,162 @@
+\section{Implementazione}
+\label{sec:implementazione}
+
+Questa sezione descrive il sistema realizzato a partire dall'architettura della Sezione~3 e dai requisiti
+delle Sezioni~5 e~6, motivando le scelte progettuali fatte durante lo sviluppo. Il codice sorgente,
+la documentazione di installazione e le prove descritte nella Sezione~\ref{sec:verifica} sono disponibili
+nel repository del progetto.
+
+\subsection{Componenti e tecnologie}
+Ogni modulo è un container indipendente (RNF-8) e l'intera piattaforma è descritta in un unico file
+dichiarativo di Docker Compose (RNF-9). La Tabella~\ref{tab:componenti} riassume i componenti; la
+Figura~\ref{fig:architettura-realizzata} mostra come comunicano.
+
+\begin{table}[htbp]
+  \centering
+  \small
+  \caption{Container della piattaforma e tecnologie utilizzate.}
+  \label{tab:componenti}
+  \begin{tabularx}{\textwidth}{@{}lp{3.6cm}X@{}}
+    \toprule
+    Container & Tecnologia & Ruolo \\
+    \midrule
+    \texttt{scanner-nmap} & Nmap su Alpine Linux & Scansioni periodiche e manuali con rilevamento delle versioni (\texttt{-sV}) \\
+    \texttt{scanner-nikto} & Nikto 2.1.6 su Alpine Linux & Analisi mirata dei soli servizi web nuovi o modificati \\
+    \texttt{backend} & Python 3.12, FastAPI, SQLModel, SQLite & Confronto degli snapshot, pipeline di analisi, correlazione CVE, notifiche, API REST \\
+    \texttt{ollama} & Ollama 0.40, modello quantizzato (default \texttt{qwen3.5:9b}) & Valutazione degli incident in linguaggio naturale \\
+    \texttt{dashboard} & Next.js 16, React 19, TypeScript & Interfaccia web con accesso autenticato \\
+    \bottomrule
+  \end{tabularx}
+\end{table}
+
+\input{figure/architettura}
+
+\subsection{Comunicazione tra scanner e backend: la coda su file}
+Gli scanner e il backend non comunicano via rete, ma attraverso file in un volume condiviso. Il backend
+scrive la configurazione delle scansioni periodiche (sottoreti autorizzate e intervallo) e i job, cioè le
+richieste di scansione manuale o di analisi Nikto. Gli scanner restituiscono i risultati come file XML.
+Abbiamo preferito questa soluzione a un'API esposta dal backend o al controllo dei container tramite il
+socket di Docker per tre motivi:
+\begin{itemize}
+  \item \textbf{Isolamento (RNF-5):} gli scanner, che generano traffico verso reti potenzialmente ostili,
+        non hanno alcuna rete in comune con il backend e con il modello linguistico. Anche un container
+        di scansione compromesso non potrebbe raggiungerli.
+  \item \textbf{Nessun privilegio sull'host:} il backend non ha accesso al socket di Docker, che equivale
+        a un accesso amministrativo all'intera macchina.
+  \item \textbf{Robustezza (RNF-6):} ogni file viene scritto con un nome temporaneo e poi rinominato, un'operazione
+        atomica; chi legge non vede mai un file scritto a metà. Un job in corso quando un container
+        si arresta viene rimesso in coda al riavvio.
+\end{itemize}
+Per evitare che il contenuto dei job diventi un vettore di attacco, i job contengono solo il bersaglio,
+validato come indirizzo IP o rete CIDR interna alle sottoreti autorizzate, e il nome di un profilo di
+scansione. Le opzioni effettive di Nmap e Nikto sono fisse negli script degli scanner: non è possibile
+iniettare script NSE, file di output arbitrari o altre opzioni.
+
+\subsection{Snapshot e confronto differenziale}
+Ogni XML di Nmap viene convertito in uno \emph{snapshot}: host, stato, porte, servizi, versioni e
+identificativi CPE (RS-1.2). Il confronto avviene per singolo host, rispetto all'ultima scansione nota di
+quell'host, anche se proveniente da uno snapshot diverso; in questo modo una scansione manuale di un solo
+indirizzo non fa apparire spenti tutti gli altri. Dal confronto derivano le regole della pipeline:
+\begin{itemize}
+  \item \textbf{Nessuna variazione:} lo snapshot aggiorna lo storico e l'analisi si ferma, senza Nikto né
+        LLM (RS-1.3). Lo stesso vale per porte chiuse e host spenti, che non introducono nuova esposizione.
+  \item \textbf{Servizio web nuovo o modificato} (HTTP/HTTPS, anche dietro TLS): viene creato un job per
+        Nikto limitato a quell'host e a quella porta (RS-1.4).
+  \item \textbf{Servizio non web:} si passa direttamente alla correlazione CVE.
+\end{itemize}
+Per ogni host con servizi nuovi o modificati il backend apre un \emph{incident}, che avanza per fasi
+(Nikto, CVE, LLM, completo). Lo stato è salvato nel database, quindi un riavvio del backend riprende il lavoro
+dal punto in cui si era fermato.
+
+Le prove sullo stack completo hanno messo in luce un caso da gestire esplicitamente. Quando un servizio è
+sovraccarico, in arresto o protetto da un limite di connessioni, Nmap accetta la connessione ma non riceve
+risposta e lo classifica come \texttt{tcpwrapped}~\cite{lyon2009nmap}. Confrontato con la rilevazione precedente,
+questo sembrerebbe un servizio modificato, e il ritorno alla normalità produrrebbe un secondo falso allarme. Il
+backend quindi non considera variazione una rilevazione priva di identificazione su una porta già aperta, e
+nel confronto usa l'ultima rilevazione riconosciuta della porta. Un aggiornamento reale (ad esempio da
+nginx 1.19.10 a 1.21.0) e la prima identificazione di un servizio restano variazioni.
+
+\subsection{Correlazione con un database CVE locale}
+La specifica iniziale prevedeva di interrogare API pubbliche per le vulnerabilità (Sezione~3.5). In fase di
+implementazione abbiamo scelto un database locale per rispettare alla lettera RNF-4: interrogare un servizio
+esterno con prodotto e versione di ogni servizio scoperto significherebbe trasmettere all'esterno l'inventario
+della rete. Il backend scarica i feed pubblici del National Vulnerability Database~\cite{nvdfeeds} nel formato
+JSON~2.0, uno per anno più un feed delle modifiche recenti, e ne conserva in SQLite solo quanto serve:
+identificativo, punteggio CVSS, descrizione e criteri di applicabilità (prodotto e intervalli di versione).
+Il download è l'unico traffico in uscita del sistema e non contiene alcun dato della rete monitorata.
+
+La correlazione (RS-2.2) parte dal CPE che Nmap associa al servizio, ad esempio
+\url{cpe:/a:igor_sysoev:nginx:1.19.10}, e cerca i criteri NVD con lo stesso prodotto, confrontando la
+versione con quella esatta o con gli estremi degli intervalli. L'XML prodotto da Nikto~2.1.6 non contiene
+codici CVE: i rilievi di Nikto (intestazioni mancanti, file esposti) arricchiscono l'incident ma non sono
+usati per la correlazione.
+
+\subsection{Punteggio di gravità e valutazione tramite LLM}
+Il punteggio di rischio (0--100) e la gravità sono calcolati dal backend e non dal modello linguistico, che
+potrebbe inventare un numero. La regola è volutamente semplice da spiegare:
+\begin{itemize}
+  \item il punteggio vale dieci volte il CVSS più alto, più due punti per ogni altra CVE con CVSS almeno 7, fino
+        a un massimo di dieci punti aggiuntivi;
+  \item senza CVE, l'esposizione di un servizio nuovo vale 10 punti più 5 per rilievo di Nikto, fino a 45: un
+        servizio senza vulnerabilità note resta al più di gravità media;
+  \item le fasce di gravità sono quelle del CVSS v3 applicate al punteggio diviso per dieci: critica da 90, alta
+        da 70, media da 40, altrimenti bassa.
+\end{itemize}
+
+Il pacchetto incident (RS-2.3) è un documento JSON con host, porte, variazione rilevata, rilievi di Nikto,
+CVE correlate e punteggio con la sua spiegazione: il modello non riceve mai l'output grezzo degli strumenti. La
+chiamata a Ollama~\cite{ollama} impone uno schema JSON per la risposta (descrizione del rischio e mitigazioni
+ordinate per priorità), disattiva il ragionamento esteso per contenere i tempi (RNF-1) e mantiene il modello in
+memoria tra un incident e l'altro. Il tempo di inferenza di ogni incident viene salvato, così RNF-1 si
+verifica a ogni esecuzione. Se Ollama non risponde, il backend genera un report di riserva costruito dai soli
+dati strutturati, così l'incident arriva comunque all'amministratore.
+
+\subsection{Notifiche}
+Quando un incident completo raggiunge la soglia di gravità configurata, il backend invia un'email tramite SMTP
+con il riepilogo, la valutazione del modello e il collegamento alla dashboard (RS-3.3). In caso di errore
+l'invio viene ritentato dopo 1, 5, 15 e 60 minuti. Gli avvisi più vecchi di 24 ore non vengono più inviati,
+per non recapitare una raffica di notifiche superate dopo un'interruzione del server di posta. Dalle
+impostazioni è possibile spedire un'email di prova.
+
+\subsection{Dashboard e controllo degli accessi}
+La dashboard (RS-3.2) è un'applicazione Next.js le cui pagine vengono generate sul server: i dati arrivano dal
+backend attraverso la rete interna e il browser non comunica mai direttamente con le API. Le pagine
+principali sono Panoramica, Incident, Scansioni, Storico e Impostazioni. Dalla Panoramica l'incident aperto più
+grave è raggiungibile con un clic (RNF-3).
+
+L'accesso (RS-3.1) richiede nome utente e password:
+\begin{itemize}
+  \item le password sono conservate solo come hash \texttt{scrypt} con sale casuale;
+  \item dopo il login il backend rilascia un token firmato (JWT, HS256) con scadenza, conservato dalla dashboard
+        in un cookie non accessibile da JavaScript (\texttt{httpOnly});
+  \item il token contiene un'impronta della password, quindi un cambio di password invalida le sessioni aperte;
+  \item dopo cinque tentativi errati in quindici minuti il login viene bloccato temporaneamente.
+\end{itemize}
+
+\subsection{Reti e isolamento}
+Il compose definisce quattro reti con compiti distinti (RNF-5):
+\begin{itemize}
+  \item \texttt{interna}, dichiarata \texttt{internal}, cioè senza accesso a Internet: backend, Ollama e dashboard;
+  \item \texttt{uscita}: il solo backend, per i feed NVD e il server SMTP, più il servizio usato una tantum per
+        scaricare i modelli in Ollama;
+  \item \texttt{web}: pubblica la dashboard, solo sull'indirizzo locale \texttt{127.0.0.1};
+  \item la rete degli scanner, con una sottorete fissa e ridotta, dalla quale si raggiungono le reti da analizzare.
+\end{itemize}
+Ollama non ha quindi alcuna via verso l'esterno (RNF-4) e il backend non pubblica porte sull'host. Su Linux gli
+scanner possono usare la rete dell'host (\texttt{network\_mode: host}) per analizzare la LAN reale senza il
+NAT di Docker; la configurazione è in un file di override separato, perché questa modalità non è disponibile
+allo stesso modo su Docker Desktop per Windows.
+
+\subsection{Conservazione dei dati}
+Lo storico contiene solo metadati tecnici: indirizzi, porte, servizi e versioni, rilievi di Nikto e report
+(RNF-10). Un'attività periodica del backend cancella snapshot, incident collegati, host non più visti e file
+già elaborati più vecchi del limite configurato, al massimo 90 giorni, coerentemente con i principi di
+minimizzazione e limitazione della conservazione del GDPR~\cite{gdpr}. SQLite è aperto con
+\texttt{secure\_delete}~\cite{sqlitepragma}, che sovrascrive con zeri i dati cancellati: senza questa opzione i
+record eliminati restano leggibili nel file del database, come abbiamo verificato.
+
+\subsection{Dimensione del codice}
+La stima della Sezione~7.1 prevedeva circa 2\,750 righe di codice Python per il backend. A consuntivo il backend
+ne conta circa 3\,160, escludendo righe vuote, commenti e documentazione: uno scostamento del 15\,\%. A queste
+si aggiungono circa 1\,900 righe di TypeScript per la dashboard e circa 190 righe di script per gli scanner, che
+la stima non considerava, e circa 1\,900 righe di test automatici.

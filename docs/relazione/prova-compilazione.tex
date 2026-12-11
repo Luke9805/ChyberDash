@@ -1,0 +1,33 @@
+% Documento di prova: compila solo le sezioni nuove per controllarle. Non va copiato su Overleaf.
+\documentclass[11pt,a4paper]{article}
+\usepackage[T1]{fontenc}
+\usepackage[utf8]{inputenc}
+\usepackage[italian]{babel}
+\usepackage[margin=2.5cm]{geometry}
+\usepackage{lmodern}
+\usepackage{booktabs,tabularx}
+\usepackage{amssymb}
+\usepackage{tikz}
+\usetikzlibrary{positioning,arrows.meta,fit,backgrounds,shapes.geometric}
+\usepackage{url}
+\usepackage{hyperref}
+
+% Le sezioni nuove partono dalla 8, come nella relazione.
+\setcounter{section}{7}
+
+\title{CyberDash: sezioni 8--11 (prova di compilazione)}
+\author{Giuseppe Porfido, Luca Salvigni, Claudio Marciuc}
+\date{Dicembre 2026}
+
+\begin{document}
+\maketitle
+\tableofcontents
+
+\input{capitoli/implementazione}
+\input{capitoli/verifica}
+\input{capitoli/limiti}
+\input{capitoli/conclusioni}
+
+\bibliographystyle{plain}
+\bibliography{bibliografia-aggiunte}
+\end{document}

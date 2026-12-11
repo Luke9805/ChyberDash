@@ -234,3 +234,12 @@ data/**
 
 # Risultati locali della prova end-to-end (quelli ufficiali stanno in docs/)
 e2e/risultati*.json
+
+# File generati compilando la prova della relazione
+docs/relazione/*.aux
+docs/relazione/*.bbl
+docs/relazione/*.blg
+docs/relazione/*.log
+docs/relazione/*.out
+docs/relazione/*.toc
+docs/relazione/*.pdf

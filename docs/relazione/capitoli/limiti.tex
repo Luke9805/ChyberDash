@@ -1,0 +1,44 @@
+\section{Limiti e sviluppi futuri}
+\label{sec:limiti}
+
+\paragraph{Accesso degli scanner alla rete (RNF-5).}
+L'isolamento tra scanner, backend e modello linguistico è realizzato a livello di rete. La seconda parte di
+RNF-5, cioè limitare il traffico degli scanner alle sole sottoreti configurate, è invece garantita a livello
+applicativo: gli scanner ricevono solo bersagli validati e opzioni fisse, ma la loro rete Docker non impedisce
+di per sé connessioni verso altre destinazioni. Una restrizione a livello di rete richiederebbe regole di
+firewall sull'host (ad esempio nella catena \texttt{DOCKER-USER} di \texttt{iptables}), che dipendono dal
+sistema operativo e non sono portabili su Docker Desktop.
+
+\paragraph{Visibilità della rete e portabilità (RNF-7).}
+Da una rete bridge di Docker, Nmap raggiunge la LAN attraverso il NAT: non vede gli indirizzi MAC e la rilevazione
+degli host è meno precisa. La modalità con la rete dell'host risolve il problema solo su Linux; su Windows e macOS,
+con Docker Desktop, la piattaforma funziona ma analizza la LAN con questa limitazione.
+
+\paragraph{Copertura delle porte.}
+Il profilo periodico controlla le 1\,000 porte più comuni secondo Nmap. Un servizio su una porta poco usata
+(ad esempio Redis sulla 6379) non viene rilevato, a meno di usare il profilo completo, molto più lento. È un
+compromesso tra completezza e impatto sulla rete, coerente con l'obiettivo di non degradare le prestazioni
+dei sistemi analizzati.
+
+\paragraph{Precisione della correlazione CVE.}
+La correlazione dipende dalla versione rilevata da Nmap e dal CPE associato. Senza versione il servizio non
+viene correlato, e quando Nmap fornisce un intervallo (ad esempio ``PostgreSQL 12.14--12.18'') il risultato è
+approssimato. Le distribuzioni Linux, inoltre, applicano correzioni di sicurezza senza cambiare il numero di
+versione, il che può generare falsi positivi. Infine, la qualità dipende dall'aggiornamento periodico dei feed NVD.
+
+\paragraph{Qualità dei modelli piccoli.}
+Per le prove funzionali abbiamo usato anche un modello da 0,6 miliardi di parametri, molto veloce (5--19~s per
+incident) ma con un italiano a volte impreciso. In un report, ad esempio, ha scritto ``incendio'' al posto
+di ``incident''. Il punteggio e le CVE non dipendono dal modello, quindi questi errori non cambiano la
+gravità, ma rendono il report meno chiaro. Il modello di default (9 miliardi di parametri) offre testi
+migliori a costo di tempi di inferenza più lunghi e di circa 7~GB di memoria. La scelta va bilanciata con RNF-1
+sull'hardware disponibile.
+
+\paragraph{Funzioni non realizzate.}
+\begin{itemize}
+  \item \textbf{Canali di notifica:} è disponibile solo l'email; Telegram e webhook sono previsti
+        nell'interfaccia ma non implementati.
+  \item \textbf{Utenti:} la dashboard gestisce un solo profilo amministrativo, senza ruoli distinti.
+  \item \textbf{HTTPS:} la dashboard è servita in HTTP su \texttt{127.0.0.1}. Per renderla raggiungibile dalla rete
+        serve un proxy inverso con TLS, già previsto dalla configurazione dei cookie.
+\end{itemize}
