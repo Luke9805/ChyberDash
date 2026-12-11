@@ -11,12 +11,13 @@ from pathlib import Path
 from fastapi import APIRouter
 from sqlalchemy import func
 from sqlalchemy import select as sa_select
-from sqlmodel import select
+from sqlmodel import col, select
 
 from .. import models
 from ..cve.db import cve_count, feed
 from ..schemas import EngineStatusOut
-from .deps import CveEngineDep, DataDirDep, OllamaProbeDep, SessionDep
+from ..notify import configuration_problem
+from .deps import CveEngineDep, DataDirDep, MailerDep, OllamaProbeDep, SessionDep
 
 router = APIRouter(tags=["stato"])
 
@@ -70,8 +71,21 @@ def ollama_status(probe, model: str) -> EngineStatusOut:
     return EngineStatusOut(container="ollama", status="arrestato", detail=f"{model} non scaricato: ollama pull {model}")
 
 
+def notify_status(session, mailer, settings: models.Settings) -> EngineStatusOut:
+    name = "notifiche email"
+    if problem := configuration_problem(mailer.config, settings):
+        return EngineStatusOut(container=name, status="in attesa", detail=problem)
+    failing = session.exec(
+        select(models.Incident).where(models.Incident.notified == False, models.Incident.notify_error != None)  # noqa: E711, E712
+        .order_by(col(models.Incident.id).desc())
+    ).first()
+    if failing is not None:
+        return EngineStatusOut(container=name, status="arrestato", detail=failing.notify_error)
+    return EngineStatusOut(container=name, status="attivo", detail=f"Via {mailer.config.host} a {settings.notify_target}")
+
+
 @router.get("/engine", response_model=list[EngineStatusOut], response_model_by_alias=True)
-def engine_status(session: SessionDep, data_dir: DataDirDep, cve_engine: CveEngineDep, probe: OllamaProbeDep):
+def engine_status(session: SessionDep, data_dir: DataDirDep, cve_engine: CveEngineDep, probe: OllamaProbeDep, mailer: MailerDep):
     now = time.time()
     settings = session.get(models.Settings, 1)
 
@@ -103,4 +117,4 @@ def engine_status(session: SessionDep, data_dir: DataDirDep, cve_engine: CveEngi
     else:
         cve_db = EngineStatusOut(container="database CVE", status="in attesa", detail="Vuoto: eseguire python -m app.cve.update")
 
-    return [nmap, nikto, backend, ollama_status(probe, settings.ollama_model), database, cve_db]
+    return [nmap, nikto, backend, ollama_status(probe, settings.ollama_model), database, cve_db, notify_status(session, mailer, settings)]

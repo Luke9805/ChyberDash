@@ -112,6 +112,10 @@ export type Incident = {
   cves: CveMatch[]
   llm: LlmReport
   notified: boolean
+  /** Quando è partita la notifica email (RS-3.3). */
+  notifiedAt?: string | null
+  /** Perché la notifica non è (ancora) partita: SMTP non configurato, server irraggiungibile... */
+  notifyError?: string | null
 }
 
 export type StageName = 'Nmap' | 'Confronto' | 'Nikto' | 'CVE' | 'LLM' | 'Notifica'

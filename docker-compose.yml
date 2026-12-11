@@ -50,6 +50,14 @@ services:
       ADMIN_PASSWORD: ${ADMIN_PASSWORD:-}
       AUTH_SECRET: ${AUTH_SECRET:-}
       AUTH_TOKEN_HOURS: ${AUTH_TOKEN_HOURS:-8}
+      # Notifiche email (RS-3.3). Con SMTP_HOST vuoto le notifiche restano "da inviare".
+      SMTP_HOST: ${SMTP_HOST:-}
+      SMTP_PORT: ${SMTP_PORT:-587}
+      SMTP_SECURITY: ${SMTP_SECURITY:-}
+      SMTP_USER: ${SMTP_USER:-}
+      SMTP_PASSWORD: ${SMTP_PASSWORD:-}
+      NOTIFY_FROM: ${NOTIFY_FROM:-CyberDash <cyberdash@localhost>}
+      DASHBOARD_URL: ${DASHBOARD_URL:-http://127.0.0.1:3000}
     depends_on:
       ollama:
         condition: service_healthy
@@ -72,6 +80,16 @@ services:
       interval: 10s
       timeout: 5s
       retries: 5
+    restart: unless-stopped
+
+  # Server SMTP finto per provare le notifiche: raccoglie le email senza inviarle e le mostra su
+  # http://127.0.0.1:8025. Parte solo su richiesta: docker compose --profile test up -d mailpit
+  # (e nel .env SMTP_HOST=mailpit, SMTP_PORT=1025).
+  mailpit:
+    image: axllent/mailpit:v1.35.0
+    profiles: ["test"]
+    ports:
+      - "127.0.0.1:${MAILPIT_PORT:-8025}:8025"
     restart: unless-stopped
 
 volumes:

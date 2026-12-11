@@ -23,6 +23,7 @@ from app.cve.update import import_file
 from app.db import get_session
 from app.llm import LlmWorker
 from app.main import app
+from app.notify import Mailer, SmtpConfig
 from app.watcher import QueueWatcher
 from test_cve import OLD_NGINX, SAMPLE
 from test_llm import GOOD_ANSWER, chat_reply, ollama
@@ -75,6 +76,8 @@ def client(engine, data, cve_engine, probe):
         deps.get_ollama_probe: lambda: probe,
         # L'autenticazione ha i suoi test (test_auth.py): qui l'utente è già autenticato.
         deps.require_user: lambda: models.User(id=1, username="admin", password_hash="-"),
+        # Nessun server SMTP: le notifiche hanno i loro test (test_notify.py).
+        deps.get_mailer: lambda: Mailer(SmtpConfig()),
     }
     # Senza "with": il lifespan (watcher e worker LLM veri) non parte.
     yield TestClient(app)
@@ -166,7 +169,7 @@ def test_history_shows_diff_and_pipeline(client, engine, data, cve_engine):
     assert stages["Nikto"] == ("ok", "Porta 8080 · 4 rilievi")
     assert stages["CVE"] == ("ok", "2 CVE correlate")
     assert stages["LLM"][0] == "ok" and stages["LLM"][1].endswith("INC-0001")
-    assert stages["Notifica"] == ("in corso", "Da inviare (soglia alta)")  # gravità alta ≥ soglia alta; invio con la Fase 7
+    assert stages["Notifica"] == ("in corso", "In invio (soglia alta)")  # gravità alta ≥ soglia alta (invio: test_notify.py)
     assert s2["incident"]["id"] == "INC-0001" and [i["id"] for i in s2["incidents"]] == ["INC-0001"]
 
     assert not s3["diff"]["hasChanges"] and s3["pipeline"]["stages"][1]["note"] == "Nessuna variazione"
@@ -306,7 +309,8 @@ def engine_map(client) -> dict[str, tuple[str, str]]:
 
 def test_engine_status(client, data, cve_engine, probe):
     status = engine_map(client)
-    assert list(status) == ["scanner-nmap", "scanner-nikto", "backend", "ollama", "database", "database CVE"]
+    assert list(status) == ["scanner-nmap", "scanner-nikto", "backend", "ollama", "database", "database CVE", "notifiche email"]
+    assert status["notifiche email"] == ("in attesa", "Server SMTP non configurato (SMTP_HOST nel .env).")
     assert status["scanner-nmap"] == ("arrestato", "Nessun segnale: container non avviato")
     assert status["ollama"] == ("in attesa", "qwen3.5:9b pronto, si carica al primo incident")
     assert status["database CVE"][0] == "attivo" and status["database CVE"][1].startswith("5 CVE")
@@ -341,5 +345,5 @@ def test_engine_with_empty_cve_database(client, engine):
 def test_openapi_lists_dashboard_endpoints(client):
     paths = client.get("/openapi.json").json()["paths"]
     for path in ("/settings", "/hosts", "/hosts/{ip}", "/snapshots", "/snapshots/{code}", "/history",
-                 "/incidents", "/incidents/{code}", "/scans", "/scans/{job_id}", "/scans/files", "/engine"):
+                 "/incidents", "/incidents/{code}", "/scans", "/scans/{job_id}", "/scans/files", "/engine", "/notifications/test"):
         assert path in paths, path

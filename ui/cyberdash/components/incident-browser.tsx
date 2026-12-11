@@ -5,7 +5,7 @@ import { usePathname, useRouter, useSearchParams } from 'next/navigation'
 import { useState, useTransition } from 'react'
 import { updateIncidentStatus } from '@/app/actions'
 import { formatDateTime } from '@/lib/format'
-import { SEVERITY_LABEL, SEVERITY_ORDER, severityRank } from '@/lib/severity'
+import { exceedsThreshold, SEVERITY_LABEL, SEVERITY_ORDER, severityRank } from '@/lib/severity'
 import type { HostDiff, Incident, IncidentStatus, PipelineRun, Severity } from '@/lib/types'
 import { Icon } from './icon'
 import { DiffLines, PipelineStrip, ScoreRing, SeverityPill } from './ui'
@@ -15,6 +15,14 @@ export type IncidentContext = { diff: HostDiff | null; pipeline: PipelineRun }
 type Props = {
   incidents: Incident[]
   context: Record<string, IncidentContext>
+  /** Soglia di notifica delle impostazioni (RS-3.3). */
+  threshold: Severity
+}
+
+function notificationText(incident: Incident, threshold: Severity): string {
+  if (incident.notified) return incident.notifiedAt ? `email inviata il ${formatDateTime(incident.notifiedAt)}` : 'email inviata'
+  if (incident.notifyError) return `email non inviata: ${incident.notifyError}`
+  return exceedsThreshold(incident.severity, threshold) ? 'email in invio' : 'sotto la soglia di notifica'
 }
 
 const STATUSES: IncidentStatus[] = ['aperto', 'in analisi', 'risolto']
@@ -34,7 +42,7 @@ function reportText(incident: Incident): string {
   ].join('\n')
 }
 
-export function IncidentBrowser({ incidents, context }: Props) {
+export function IncidentBrowser({ incidents, context, threshold }: Props) {
   const router = useRouter()
   const pathname = usePathname()
   const params = useSearchParams()
@@ -121,7 +129,7 @@ export function IncidentBrowser({ incidents, context }: Props) {
               <div>
                 <p className="eyebrow">Incident {incident.id} · {formatDateTime(incident.createdAt)}</p>
                 <h1>{incident.title}</h1>
-                <p>Host <b>{incident.host}</b> · porta {incident.ports.join(', ')} · snapshot {incident.snapshotId} · {incident.notified ? 'notifica inviata' : 'sotto la soglia di notifica'}</p>
+                <p>Host <b>{incident.host}</b> · porta {incident.ports.join(', ')} · snapshot {incident.snapshotId} · {notificationText(incident, threshold)}</p>
               </div>
               <div className="intro-tools">
                 <ScoreRing score={incident.score} large />

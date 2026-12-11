@@ -145,6 +145,8 @@ class IncidentOut(ApiModel):
     cves: list[CveMatchOut]
     llm: Optional[LlmReportOut] = None  # None finché Ollama non ha risposto
     notified: bool
+    notified_at: Optional[UtcDatetime] = None
+    notify_error: Optional[str] = None  # perché la notifica non è (ancora) partita
 
     @field_validator("id", mode="before")
     @classmethod
@@ -173,6 +175,16 @@ class SettingsSchema(ApiModel):
     notify_target: str
     ollama_model: str = Field(min_length=1)
     retention_days: int = Field(ge=1, le=90)  # RNF-10: massimo 90 giorni
+
+    @field_validator("notify_target")
+    @classmethod
+    def _valid_recipients(cls, target: str, info) -> str:
+        """Per il canale email: uno o più indirizzi separati da virgola. Vuoto = notifiche disattivate."""
+        if info.data.get("notify_channel") != "email":
+            return target.strip()
+        from .notify import parse_recipients  # import locale: notify importa questo modulo
+
+        return ", ".join(parse_recipients(target))
 
     @field_validator("target_subnets")
     @classmethod

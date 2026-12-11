@@ -8,12 +8,13 @@ from fastapi import Depends, FastAPI
 from sqlmodel import Session
 
 from .api import router as api_router
-from .api.deps import require_user
+from .api.deps import get_mailer, require_user
 from .auth import ensure_admin
 from .cve.db import cve_engine, init_cve_db
 from .db import engine, init_db
 from .jobqueue import DATA_DIR
 from .llm import LlmWorker, OllamaClient
+from .notify import Notifier
 from .watcher import QueueWatcher
 
 logging.basicConfig(level=logging.INFO, format="%(asctime)s %(levelname)s %(name)s: %(message)s")
@@ -42,6 +43,8 @@ async def lifespan(_app: FastAPI):
         # Valutazione LLM in un task separato: un'inferenza lunga non blocca l'import delle scansioni.
         llm_worker = LlmWorker(engine, OllamaClient(OLLAMA_URL))
         tasks.append(asyncio.create_task(llm_worker.run_forever()))
+        # Notifiche email sopra soglia (RS-3.3), anch'esse in un task separato.
+        tasks.append(asyncio.create_task(Notifier(engine, get_mailer()).run_forever()))
     yield
     for task in tasks:
         task.cancel()

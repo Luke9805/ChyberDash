@@ -1,5 +1,6 @@
 """Dipendenze comuni delle API: si possono sostituire nei test (app.dependency_overrides)."""
 
+from functools import lru_cache
 from pathlib import Path
 from typing import Annotated
 
@@ -14,6 +15,7 @@ from ..auth import AuthError, user_from_token
 from ..cve.db import cve_engine
 from ..db import get_session
 from ..llm import OLLAMA_URL
+from ..notify import Mailer, SmtpConfig
 
 SessionDep = Annotated[Session, Depends(get_session)]
 
@@ -43,9 +45,16 @@ def get_ollama_probe():
     return probe_ollama
 
 
+@lru_cache
+def get_mailer() -> Mailer:
+    """Server SMTP dal .env (SMTP_HOST, SMTP_PORT, ...): lo stesso oggetto usato dal worker delle notifiche."""
+    return Mailer(SmtpConfig.from_env())
+
+
 DataDirDep = Annotated[Path, Depends(get_data_dir)]
 CveEngineDep = Annotated[Engine, Depends(get_cve_engine)]
 OllamaProbeDep = Annotated[object, Depends(get_ollama_probe)]
+MailerDep = Annotated[Mailer, Depends(get_mailer)]
 
 
 bearer = HTTPBearer(auto_error=False)

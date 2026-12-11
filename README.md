@@ -19,6 +19,7 @@ Nmap scansiona periodicamente, Nikto approfondisce i servizi web variati, un LLM
 | `scanner-nikto` | build da `scanner-nikto/` | Nikto solo sui servizi web indicati dal backend, output XML |
 | `backend` | build da `backend/` | API FastAPI, database, orchestratore della pipeline (porta esposta solo in locale, per i test) |
 | `ollama` | `ollama/ollama` | LLM locale, raggiungibile solo dalla rete interna Docker |
+| `mailpit` | `axllent/mailpit:v1.35.0` | Solo per i test (profilo `test`): server SMTP finto che raccoglie le notifiche, interfaccia su <http://127.0.0.1:8025> |
  
 Gli scanner partono con `docker compose up` e restano attivi: comunicano col backend tramite file nel volume
 condiviso `./data` (non versionato), come descritto in [Scansione periodica e coda su file](#scansione-periodica-e-coda-su-file).
@@ -46,6 +47,11 @@ Variabili principali (`.env` non va su git):
 | `ADMIN_USER`, `ADMIN_PASSWORD` | vuote (`admin` nel `.env.example`) | Primo amministratore, creato al primo avvio se non esiste nessun utente (password di almeno 12 caratteri) |
 | `AUTH_SECRET` | vuota | Chiave dei token (almeno 32 caratteri). Vuota: il backend ne genera una in `data/auth/secret.key` |
 | `AUTH_TOKEN_HOURS` | `8` | Durata di una sessione |
+| `SMTP_HOST`, `SMTP_PORT` | vuoto, `587` | Server da cui partono le notifiche email. Vuoto: notifiche disattivate |
+| `SMTP_SECURITY` | dalla porta | `starttls` (587), `ssl` (465) o `none` (in chiaro, es. Mailpit) |
+| `SMTP_USER`, `SMTP_PASSWORD` | vuote | Credenziali SMTP, se il server le chiede |
+| `NOTIFY_FROM` | `CyberDash <cyberdash@localhost>` | Mittente delle email |
+| `DASHBOARD_URL` | `http://127.0.0.1:3000` | Indirizzo della dashboard usato nei link delle email |
  
 Se la porta è occupata (su Windows alcune porte sono riservate: `netsh interface ipv4 show excludedportrange protocol=tcp`),
 cambia `BACKEND_PORT` nel tuo `.env`.
@@ -88,7 +94,8 @@ Documentazione interattiva di tutte le API: <http://localhost:18000/docs> (vedi 
  
 ## Database e test del backend
 Il backend salva snapshot, incident e impostazioni in **SQLite**, nel file `data/cyberdash.db` (volume condiviso, non versionato).
-Le tabelle vengono create al primo avvio del backend. Le impostazioni partono **senza sottoreti autorizzate**:
+Le tabelle vengono create al primo avvio del backend; le colonne aggiunte negli aggiornamenti successivi vengono aggiunte
+in automatico alle tabelle esistenti, senza perdere lo storico. Le impostazioni partono **senza sottoreti autorizzate**:
 nessuna rete viene scansionata finché non la si configura.
 
 | File | Contenuto |
@@ -174,7 +181,8 @@ il JSON ha gli stessi campi (camelCase) di `ui/cyberdash/lib/types.ts`, verifica
 | `PATCH /incidents/INC-0001` | `updateIncidentStatus()` | `{"status": "in analisi"}` |
 | `POST /scans` | `runManualScan()` | `{"target": "192.168.1.20", "profile": "rapida"}` → 202 con l'id del job; IP, CIDR o hostname già noto, solo dentro le sottoreti autorizzate |
 | `GET /scans/{id}` | `getScanJob()` | `in coda` → `in corso` → `completata` (con `snapshotId`) o `fallita` |
-| `GET /engine` | `getEngineStatus()` | Stato da heartbeat degli scanner e da Ollama: il backend non accede al socket Docker |
+| `GET /engine` | `getEngineStatus()` | Stato da heartbeat degli scanner, da Ollama e dalle notifiche: il backend non accede al socket Docker |
+| `POST /notifications/test` | `sendTestEmail()` | `{"target": "a@x.it"}` (vuoto = destinatario salvato): invia subito un'email di prova. 422 configurazione incompleta, 502 errore SMTP |
 
 La scansione manuale è **asincrona**: Nmap può durare minuti, quindi `POST /scans` restituisce subito l'id del job e
 la dashboard chiede lo stato ogni 2 secondi ("in coda", "in corso"); quando lo snapshot è importato aggiorna la pagina
@@ -279,6 +287,42 @@ Il tempo dipende quasi solo dalla velocità di generazione (circa 8 token/s qui)
 predefinita del compose) i tempi possono superare i 60 s: per RNF-1 conviene la GPU o un modello più piccolo.
 Le misure vanno ripetute con `qwen3.5:9b` sulla macchina della demo.
 
+## Notifiche email
+Quando un incident ha finito l'analisi (anche con il report di riserva) e la sua gravità raggiunge la **soglia**
+delle impostazioni, il backend invia un'email ai destinatari configurati (RS-3.3), una sola volta per incident
+(`backend/app/notify.py`). L'email contiene gravità e punteggio, host e porte, la valutazione dell'LLM con le
+azioni consigliate, le CVE (con la versione che le corregge), il numero di rilievi Nikto e il link all'incident.
+
+**Configurazione.**
+- Il server SMTP si imposta nel `.env` (vedi [Configurazione](#configurazione)).
+- I destinatari (uno o più, separati da virgola) e la soglia si impostano nella pagina **Impostazioni** della
+  dashboard, dove il pulsante **Prova** invia subito un'email di prova al destinatario scritto, anche prima di salvare.
+- Per ora l'unico canale è l'email: Telegram e webhook compaiono nel menu ma non sono selezionabili.
+
+**Se l'invio non riesce** (server spento, credenziali errate):
+- si riprova dopo 1, 5, 15 e 60 minuti, poi si rinuncia;
+- l'errore è visibile nell'incident, nella fase "Notifica" dello storico e nello stato del motore ("notifiche email").
+
+**Se la configurazione è incompleta** (niente `SMTP_HOST` o nessun destinatario):
+- l'incident aspetta e parte appena la configurazione è a posto;
+- non parte però se nel frattempo ha più di 24 ore (`NOTIFY_MAX_AGE_H`), per non ricevere una raffica di avvisi vecchi.
+
+**Privacy.** L'email contiene IP, porte, versioni e vulnerabilità della rete. È l'unico dato che lascia la macchina, e
+va solo al server SMTP configurato: conviene un server interno o comunque fidato, con `starttls` o `ssl`.
+
+**Prova con Mailpit** (server SMTP finto, nessuna email esce davvero). Nel `.env`:
+```bash
+SMTP_HOST=mailpit
+SMTP_PORT=1025          # SMTP_SECURITY vuoto → in chiaro, va bene solo per Mailpit
+```
+poi:
+```bash
+docker compose --profile test up -d mailpit
+docker compose up -d backend        # rilegge il .env
+```
+Nella dashboard: Impostazioni → destinatario (es. `admin@example.org`) → **Prova**. Le email compaiono su
+<http://127.0.0.1:8025>. Gli incident sopra soglia arrivano lì da soli.
+
 ## 4. Modulo IA (Ollama)
 Scarica il modello (una sola volta, circa 6,6 GB; resta nel volume Docker `ollama-data`):
 ```bash
@@ -332,7 +376,11 @@ docker compose down -v     # ATTENZIONE: cancella anche i volumi, modelli compre
 | `scanner-nmap` scrive "nessuna sottorete autorizzata" | Default sicuro: autorizzare una sottorete (vedi sopra) |
 | Un job finisce in `data/jobs/*/failed/` | Bersaglio o profilo non validi, oppure scansione fallita: vedi `data/status/*-last-error.log` |
 | Log del backend: "database CVE vuoto" | Importare i feed: `docker compose exec backend python -m app.cve.update` |
-| Backend: `no such column` o `no such table` dopo un aggiornamento | Non ci sono ancora migrazioni: cancellare `data/cyberdash.db*` (si perde lo storico) |
+| Backend: `no such column` o `no such table` dopo un aggiornamento | Le colonne nuove si aggiungono da sole al riavvio del backend; se nel log c'è "colonna ... non aggiunta", cancellare `data/cyberdash.db*` (si perde lo storico) |
+| Notifica "Server SMTP non configurato" | `SMTP_HOST` vuoto nel `.env`: impostarlo e riavviare il backend (`docker compose up -d backend`) |
+| Notifica "non raggiungibile" | Nome o porta del server SMTP errati, oppure server spento; con Mailpit: `docker compose --profile test up -d mailpit` |
+| Notifica "Credenziali SMTP rifiutate" | `SMTP_USER`/`SMTP_PASSWORD` errati; con Gmail e simili serve una password per le app |
+| Notifica "Non inviata: l'incident ha più di 24 h" | L'incident era in attesa di configurazione da troppo tempo: per gli avvisi vecchi fa fede la dashboard |
 | Login: "Nome utente o password errati" al primo avvio | Utente non creato: nel log del backend cercare `nessun utente` o `amministratore non creato` (password sotto i 12 caratteri). Correggere il `.env` e riavviare, oppure `python -m app.auth create-user` |
 | Login: "Troppi tentativi falliti" | Blocco dopo 5 errori: attendere 15 minuti o riavviare il backend (il contatore è in memoria) |
 | Login: "Il backend non risponde" | Backend spento o `CYBERDASH_API_URL` sbagliato nella dashboard |

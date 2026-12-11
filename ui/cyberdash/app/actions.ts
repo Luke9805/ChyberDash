@@ -81,6 +81,19 @@ export async function saveSettings(input: Settings): Promise<SaveResult> {
   }
 }
 
+export type TestEmailResult = { ok: boolean; message: string }
+
+/** Email di prova (pagina Impostazioni): usa il destinatario scritto nel modulo, anche se non ancora salvato. */
+export async function sendTestEmail(target: string): Promise<TestEmailResult> {
+  try {
+    const response = await call('/notifications/test', { method: 'POST', ...json({ target }) })
+    if (response.ok) return { ok: true, message: ((await response.json()) as { message: string }).message }
+    return { ok: false, message: await errorDetail(response, `Email non inviata (errore ${response.status}).`) }
+  } catch (error) {
+    return { ok: false, message: unavailable(error) }
+  }
+}
+
 export type IncidentResult = { ok: true; incident: Incident } | { ok: false; error: string }
 
 /** Cambio di stato di un incident: aperto → in analisi → risolto. */

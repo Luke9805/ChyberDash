@@ -144,12 +144,15 @@ def pipeline_out(snapshot: models.Snapshot, diff: SnapshotDiff, incidents: list[
 
     # Notifica (RS-3.3)
     over = [i for i in done if exceeds_threshold(i.severity, threshold)]
+    pending = [i for i in over if not i.notified]
     if not over:
         stages.append(_stage("Notifica", "saltata", f"Sotto soglia ({threshold})"))
-    elif all(i.notified for i in over):
-        stages.append(_stage("Notifica", "ok", f"Inviata (soglia {threshold})"))
+    elif not pending:
+        stages.append(_stage("Notifica", "ok", f"Email inviata (soglia {threshold})"))
+    elif errors := [i.notify_error for i in pending if i.notify_error]:
+        stages.append(_stage("Notifica", "errore", errors[0]))
     else:
-        stages.append(_stage("Notifica", "in corso", f"Da inviare (soglia {threshold})"))
+        stages.append(_stage("Notifica", "in corso", f"In invio (soglia {threshold})"))
     return PipelineRunOut(snapshot_id=snapshot_code(snapshot.id), stages=stages)
 
 

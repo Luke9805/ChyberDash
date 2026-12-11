@@ -100,6 +100,10 @@ class Incident(SQLModel, table=True):
     nikto_run: bool = False
     raw_nikto: Optional[str] = None
     notified: bool = False
+    # Notifica email (RS-3.3): quando è partita, ultimo errore e tentativi falliti (vedi app/notify.py).
+    notified_at: Optional[datetime] = None
+    notify_error: Optional[str] = None
+    notify_attempts: int = Field(default=0, sa_column_kwargs={"server_default": "0"})
     # A che punto è l'analisi: nikto (attende lo scanner) → cve → llm → completo.
     # Serve al backend per riprendere il lavoro dopo un riavvio; la dashboard mostra solo gli incident completi.
     stage: str = Field(default="completo", index=True)

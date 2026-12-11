@@ -1,13 +1,15 @@
 'use client'
 
 import { type FormEvent, useState } from 'react'
-import { saveSettings } from '@/app/actions'
+import { saveSettings, sendTestEmail, type TestEmailResult } from '@/app/actions'
 import { SEVERITY_LABEL, SEVERITY_ORDER } from '@/lib/severity'
 import type { NotifyChannel, Settings } from '@/lib/types'
 import { Icon } from './icon'
 
 const CHANNEL_LABEL: Record<NotifyChannel, string> = { email: 'Email', telegram: 'Telegram', webhook: 'Webhook' }
-const CHANNEL_HINT: Record<NotifyChannel, string> = { email: 'Indirizzo email', telegram: 'Chat ID', webhook: 'URL del webhook interno' }
+const CHANNEL_HINT: Record<NotifyChannel, string> = { email: 'Destinatari email', telegram: 'Chat ID', webhook: 'URL del webhook interno' }
+/** Per ora il backend invia solo email (SMTP); gli altri canali restano visibili ma non selezionabili. */
+const SUPPORTED: NotifyChannel[] = ['email']
 
 export function SettingsForm({ initial }: { initial: Settings }) {
   const [values, setValues] = useState(initial)
@@ -16,8 +18,25 @@ export function SettingsForm({ initial }: { initial: Settings }) {
   const [saving, setSaving] = useState(false)
   const [saved, setSaved] = useState(false)
   const [message, setMessage] = useState<string | null>(null)
+  const [testing, setTesting] = useState(false)
+  const [testResult, setTestResult] = useState<TestEmailResult | null>(null)
 
-  const set = <K extends keyof Settings>(key: K, value: Settings[K]) => setValues((current) => ({ ...current, [key]: value }))
+  async function onTestEmail() {
+    setTesting(true)
+    setTestResult(null)
+    setTestResult(await sendTestEmail(values.notifyTarget))
+    setTesting(false)
+  }
+
+  const set = <K extends keyof Settings>(key: K, value: Settings[K]) => {
+    setValues((current) => ({ ...current, [key]: value }))
+    // Il campo modificato non mostra più l'errore del salvataggio precedente.
+    setErrors((current) => {
+      const next = { ...current }
+      delete next[key]
+      return next
+    })
+  }
 
   async function onSubmit(event: FormEvent) {
     event.preventDefault()
@@ -54,7 +73,7 @@ export function SettingsForm({ initial }: { initial: Settings }) {
             </label>
             <label className="field">
               <span>Sottoreti autorizzate</span>
-              <textarea value={subnets} onChange={(e) => setSubnets(e.target.value)} spellCheck={false} />
+              <textarea value={subnets} onChange={(e) => { setSubnets(e.target.value); set('targetSubnets', values.targetSubnets) }} spellCheck={false} />
               {errors.targetSubnets ? <small className="error">{errors.targetSubnets}</small> : <small>Una per riga, in notazione CIDR. Gli scanner non possono uscire da queste reti, nemmeno con le scansioni manuali. Nessuna rete = scansioni sospese.</small>}
             </label>
           </div>
@@ -78,14 +97,27 @@ export function SettingsForm({ initial }: { initial: Settings }) {
             <label className="field">
               <span>Canale</span>
               <select value={values.notifyChannel} onChange={(e) => set('notifyChannel', e.target.value as NotifyChannel)}>
-                {(Object.keys(CHANNEL_LABEL) as NotifyChannel[]).map((channel) => <option key={channel} value={channel}>{CHANNEL_LABEL[channel]}</option>)}
+                {(Object.keys(CHANNEL_LABEL) as NotifyChannel[]).map((channel) => (
+                  <option key={channel} value={channel} disabled={!SUPPORTED.includes(channel)}>{CHANNEL_LABEL[channel]}{SUPPORTED.includes(channel) ? '' : ' (non disponibile)'}</option>
+                ))}
               </select>
               {errors.notifyChannel && <small className="error">{errors.notifyChannel}</small>}
             </label>
             <label className="field">
               <span>{CHANNEL_HINT[values.notifyChannel]}</span>
-              <input value={values.notifyTarget} onChange={(e) => set('notifyTarget', e.target.value)} />
-              {errors.notifyTarget && <small className="error">{errors.notifyTarget}</small>}
+              <div className="inline-field">
+                <input value={values.notifyTarget} onChange={(e) => { set('notifyTarget', e.target.value); setTestResult(null) }} placeholder="admin@example.org" spellCheck={false} />
+                {values.notifyChannel === 'email' && (
+                  <button type="button" className="compare-button" onClick={onTestEmail} disabled={testing || !values.notifyTarget.trim()}>
+                    {testing ? <span className="spinner" /> : <Icon name="bell" size={14} />} Prova
+                  </button>
+                )}
+              </div>
+              {errors.notifyTarget
+                ? <small className="error">{errors.notifyTarget}</small>
+                : testResult
+                  ? <small className={testResult.ok ? '' : 'error'} role={testResult.ok ? 'status' : 'alert'}>{testResult.message}</small>
+                  : <small>Uno o più indirizzi separati da virgola; vuoto = nessuna notifica. Il server SMTP si configura nel .env.</small>}
             </label>
           </div>
         </section>

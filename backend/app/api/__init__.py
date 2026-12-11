@@ -6,13 +6,13 @@ ui/cyberdash/app/actions.ts; il formato JSON è quello di ui/cyberdash/lib/types
 
 from fastapi import APIRouter, Depends
 
-from . import auth_routes, engine, incidents, inventory, scans, settings
+from . import auth_routes, engine, incidents, inventory, notifications, scans, settings
 from .deps import require_user
 
 router = APIRouter()
 router.include_router(auth_routes.router)  # /auth/login è pubblico, /auth/me e /auth/password no
 # Tutto il resto richiede un utente autenticato (RS-3.1).
 protected = APIRouter(dependencies=[Depends(require_user)])
-for module in (settings, inventory, incidents, scans, engine):
+for module in (settings, inventory, incidents, scans, engine, notifications):
     protected.include_router(module.router)
 router.include_router(protected)
