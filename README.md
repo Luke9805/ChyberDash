@@ -5,7 +5,8 @@ Nmap scansiona periodicamente, Nikto approfondisce i servizi web variati, un LLM
  
 > **Stato attuale: prototipo.** La pipeline del backend è completa: scansione periodica (Nmap), confronto tra
 > snapshot, Nikto mirato sui servizi web nuovi, correlazione con un database CVE offline, punteggio e valutazione
-> dell'LLM locale. Notifiche, API della dashboard e login sono ancora da realizzare.
+> dell'LLM locale, con le API REST per la dashboard. Notifiche, login e collegamento della dashboard alle API sono
+> ancora da realizzare.
  
 > Usare solo su reti e bersagli propri o per cui si ha l'autorizzazione.
  
@@ -72,10 +73,11 @@ quello di Nikto resta dov'è (il backend importa solo i propri job `nikto-*.xml`
  
 ## 3. Backend
 ```bash
-curl localhost:18000/health     # {"status":"ok"}
-curl localhost:18000/scans      # XML in attesa, archiviati e scartati
+curl localhost:18000/health        # {"status":"ok"}
+curl localhost:18000/engine        # stato di scanner, backend, Ollama e database
+curl localhost:18000/scans/files   # XML in attesa, archiviati e scartati
 ```
-Documentazione interattiva: <http://localhost:18000/docs>.
+Documentazione interattiva di tutte le API: <http://localhost:18000/docs> (vedi [API per la dashboard](#api-per-la-dashboard)).
  
 ## Database e test del backend
 Il backend salva snapshot, incident e impostazioni in **SQLite**, nel file `data/cyberdash.db` (volume condiviso, non versionato).
@@ -138,18 +140,38 @@ Se Nikto fallisce o non risponde entro `NIKTO_TIMEOUT_S`, l'incident prosegue se
 (`rapida` = `-sV -F`, `servizi` = `-sV`, `completa` = `-sV -p-`) e rifiutano bersagli che iniziano con `-` o contengono
 caratteri di shell. Il backend accetta scansioni manuali solo su IP o reti CIDR **dentro** le sottoreti autorizzate.
 
-**Autorizzare una sottorete.** Di default nessuna rete viene scansionata. Finché non c'è la pagina Impostazioni collegata
-(Fase 6), si può fare dal container del backend:
+**Autorizzare una sottorete.** Di default nessuna rete viene scansionata. Finché la pagina Impostazioni della dashboard
+non è collegata (Fase 9), si usa l'API (il corpo contiene tutte le impostazioni, come in `GET /settings`):
 ```bash
-docker compose exec backend python -c "
-from sqlmodel import Session; from app.db import engine; from app import models
-with Session(engine) as s:
-    st = s.get(models.Settings, 1); st.target_subnets = ['172.18.0.0/16']; st.interval_min = 30; s.commit()"
+curl -X PUT localhost:18000/settings -H 'content-type: application/json' -d '{"intervalMin": 30,
+  "targetSubnets": ["172.18.0.0/16"], "notifyThreshold": "alta", "notifyChannel": "email",
+  "notifyTarget": "admin@example.org", "ollamaModel": "qwen3.5:9b", "retentionDays": 90}'
 ```
 Per il laboratorio basta la rete del compose, che contiene `lab-nginx`:
 `docker network inspect chyberdash_default --format '{{(index .IPAM.Config 0).Subnet}}'`.
-Entro pochi secondi il backend riscrive `data/config/scan.json` e lo scanner parte (`docker compose logs -f scanner-nmap`).
+Il backend riscrive subito `data/config/scan.json` e lo scanner parte (`docker compose logs -f scanner-nmap`).
 `scan.json` non va modificato a mano: il backend lo riallinea sempre alle impostazioni.
+
+## API per la dashboard
+Gli endpoint ricalcano le funzioni di `ui/cyberdash/lib/api.ts` e le Server Action di `ui/cyberdash/app/actions.ts`;
+il JSON ha gli stessi campi (camelCase) di `ui/cyberdash/lib/types.ts`, verificati da `backend/tests/test_contract.py`.
+
+| Endpoint | Uso nella dashboard | Note |
+|---|---|---|
+| `GET /settings`, `PUT /settings` | `getSettings()`, `saveSettings()` | Errori 422 campo per campo: `{"errors": {"intervalMin": "..."}}`. Il salvataggio aggiorna subito `scan.json` |
+| `GET /hosts` | `getHosts()` | Ultima scansione di ogni host; `warning` = online con incident aperti |
+| `PATCH /hosts/{ip}` | ruolo dell'host | `{"role": "File server"}` |
+| `GET /snapshots?limit=50`, `GET /snapshots/S-12` | `getSnapshots()` | Dal più recente |
+| `GET /history?limit=20` | `getHistory()` | Snapshot + confronto + stato reale di ogni fase della pipeline + incident |
+| `GET /incidents`, `GET /incidents/INC-0001` | `getIncidents()` | Solo incident completi; filtri `status`, `host`; `pending=true` include quelli in analisi |
+| `PATCH /incidents/INC-0001` | cambio di stato | `{"status": "in analisi"}` |
+| `POST /scans` | `runManualScan()` | `{"target": "192.168.1.20", "profile": "rapida"}` → 202 con l'id del job; IP, CIDR o hostname già noto, solo dentro le sottoreti autorizzate |
+| `GET /scans/{id}` | avanzamento | `in coda` → `in corso` → `completata` (con `snapshotId`) o `fallita` |
+| `GET /engine` | `getEngineStatus()` | Stato da heartbeat degli scanner e da Ollama: il backend non accede al socket Docker |
+
+La scansione manuale è **asincrona**: Nmap può durare minuti, quindi `POST /scans` restituisce subito l'id del job e
+la dashboard ne segue lo stato. Per ora le API **non richiedono autenticazione** (arriva con la Fase 8): la porta del
+backend è pubblicata solo su `127.0.0.1`.
 
 ## Database CVE offline
 Le vulnerabilità note vengono cercate in un database locale (`data/cve.db`), costruito dai feed pubblici di NVD.
