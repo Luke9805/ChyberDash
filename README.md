@@ -3,9 +3,9 @@
 Sistema containerizzato (Docker Compose) per rilevare variazioni nella rete e analizzarne le vulnerabilità:
 Nmap scansiona periodicamente, Nikto approfondisce i servizi web variati, un LLM locale (Ollama) spiega i risultati.
  
-> **Stato attuale: prototipo.** Funzionano la scansione periodica (Nmap), il confronto tra snapshot, Nikto mirato
-> sui servizi web nuovi, l'apertura degli incident e la correlazione con un database CVE offline, collegati da una
-> coda su file. Valutazione dell'LLM, notifiche, API della dashboard e login sono ancora da realizzare.
+> **Stato attuale: prototipo.** La pipeline del backend è completa: scansione periodica (Nmap), confronto tra
+> snapshot, Nikto mirato sui servizi web nuovi, correlazione con un database CVE offline, punteggio e valutazione
+> dell'LLM locale. Notifiche, API della dashboard e login sono ancora da realizzare.
  
 > Usare solo su reti e bersagli propri o per cui si ha l'autorizzazione.
  
@@ -37,7 +37,8 @@ Variabili principali (`.env` non va su git):
 | Variabile | Default | Significato |
 |---|---|---|
 | `BACKEND_PORT` | `18000` | Porta del backend **sul tuo PC** (dentro il container è sempre 8000) |
-| `OLLAMA_MODEL` | `qwen3.5:9b` | Modello usato dal backend |
+| `OLLAMA_MODEL` | `qwen3.5:9b` | Modello iniziale (poi modificabile dalle impostazioni) |
+| `OLLAMA_TIMEOUT_S` | `180` | Attesa massima di una risposta di Ollama |
 | `NIKTO_MAXTIME` | `600` | Durata massima di una scansione Nikto (secondi) |
 | `NIKTO_TIMEOUT_S` | `1800` | Dopo questo tempo senza risposta da `scanner-nikto`, l'incident prosegue senza Nikto |
 | `WATCHER_INTERVAL_S` | `5` | Ogni quanto il backend controlla gli XML in arrivo |
@@ -128,7 +129,7 @@ Il giro completo, verificato sul laboratorio:
 3. per ogni host con servizi nuovi apre un **incident**; per ogni servizio web scrive un job per `scanner-nikto`;
 4. `scanner-nikto` esegue il job (`-ssl`/`-nossl` deciso dal TLS rilevato da Nmap) e scrive `nikto-<id>.xml`;
 5. il backend salva i rilievi nell'incident e lo correla con il database CVE offline (vedi sotto);
-6. l'incident passa alla valutazione dell'LLM (Fase 5).
+6. calcola punteggio e gravità e fa valutare l'incident all'LLM locale (vedi [Valutazione con l'LLM](#valutazione-con-lllm)).
 
 Ogni file viene scritto con un nome temporaneo e poi rinominato, quindi nessuno legge file a metà.
 Se Nikto fallisce o non risponde entro `NIKTO_TIMEOUT_S`, l'incident prosegue senza i suoi rilievi.
@@ -178,6 +179,35 @@ Verificato sul laboratorio: un host con `nginx:1.19-alpine` riceve CVE-2021-2301
 - le distribuzioni Linux correggono le vulnerabilità senza cambiare versione (es. OpenSSH di Ubuntu): possibili falsi positivi;
 - delle configurazioni NVD "applicazione su un certo sistema operativo" si considera solo l'applicazione;
 - per un singolo servizio si conservano al massimo le 50 CVE più gravi.
+
+## Valutazione con l'LLM
+Ogni incident passa per queste fasi: `nikto` → `cve` → `llm` → `completo`.
+
+**Punteggio e gravità li calcola il backend** (`backend/app/scoring.py`), non l'LLM, che potrebbe inventare numeri:
+- esposizione: 10 punti per il servizio nuovo + 5 per ogni rilievo Nikto, fino a 45 (al massimo "media");
+- CVE: CVSS più alto × 10, + 2 per ogni altra CVE con CVSS ≥ 7 (fino a +10);
+- punteggio = il maggiore dei due (massimo 100). Gravità: ≥ 90 critica, ≥ 70 alta, ≥ 40 media, altrimenti bassa.
+
+**L'LLM spiega e consiglia** (`backend/app/llm.py`). Riceve un pacchetto già filtrato, non i log grezzi:
+servizi cambiati, rilievi Nikto, fino a 10 CVE con la versione che le corregge, il punteggio e il suo motivo.
+La risposta è vincolata a uno schema JSON (parametro `format` di Ollama): descrizione del rischio e 2-3 mitigazioni.
+Viene scartata se non rispetta lo schema o se cita CVE che non sono nei dati; in quel caso si riprova.
+Se Ollama non risponde si riprova dopo 1 e 5 minuti. Dopo 3 tentativi l'incident riceve un report costruito da regole
+fisse, con il campo `model` impostato a "nessuno (regole automatiche)", così non resta bloccato.
+
+Il modello usato è quello delle impostazioni (`ollamaModel`), inizializzato da `OLLAMA_MODEL`.
+Le valutazioni girano in un task separato dal watcher: un'inferenza lunga non ferma l'import delle scansioni.
+
+**Misure (RNF-1, ≤ 60 s per incident)**, prese con `qwen3:8b` su un portatile con RTX 3060 6 GB, modello per il 75% in GPU:
+| Prova | Tempo | Token generati |
+|---|---|---|
+| Incident nginx 1.19.10 (2 CVE, 2 rilievi), primo caricamento | 47 s | 303 |
+| Stesso incident, modello già in memoria | 39-43 s | 305-324 |
+| Pipeline completa sul laboratorio (2 CVE, 4 rilievi) | 54 s | 347 |
+
+Il tempo dipende quasi solo dalla velocità di generazione (circa 8 token/s qui). Con Ollama solo su CPU (configurazione
+predefinita del compose) i tempi possono superare i 60 s: per RNF-1 conviene la GPU o un modello più piccolo.
+Le misure vanno ripetute con `qwen3.5:9b` sulla macchina della demo.
 
 ## 4. Modulo IA (Ollama)
 Scarica il modello (una sola volta, circa 6,6 GB; resta nel volume Docker `ollama-data`):
