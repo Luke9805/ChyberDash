@@ -8,3 +8,5 @@ httpx==0.27.2
 sqlmodel==0.0.22
 # Parsing XML sicuro degli output degli scanner (contengono testi provenienti dagli host scansionati)
 defusedxml==0.7.1
+# Lettura in streaming dei feed CVE di NVD (file da centinaia di MB)
+ijson==3.6.0

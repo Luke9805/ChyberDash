@@ -10,6 +10,7 @@ su una rete Docker isolata con due container `nginx:1.27-alpine`. Sono stati sca
 | `nmap-unchanged.xml` | stessa situazione di `nmap-changed.xml`, scansione successiva |
 | `nikto-8080.xml` | Nikto sulla nuova porta 8080, con `-nossl` (4 rilievi) |
 | `nikto-8080-ssl-bug.xml` | stessa scansione **senza** `-nossl`: Nikto tratta la porta come HTTPS, aggiunge un falso positivo TLS e un `<item>` con i segnaposto del template (`#ID#`) |
+| `nvd-sample.json` | 7 record **reali** dei feed NVD JSON 2.0 (annata 2021 e `modified` dell'11/12/2026), con le sole descrizioni in inglese: nginx (CVE-2021-23017, CVE-2021-3618, quest'ultima anche per vsftpd), Apache 2.4.49 (CVE-2021-41773), OpenSSH 8.2–8.5 (CVE-2021-28041), una configurazione AND applicazione + Windows (CVE-2017-8540), una CVE solo firmware (CVE-2021-3014) e una ritirata (CVE-2016-20037) |
 
 ## Come rigenerarle
 ```bash
@@ -32,3 +33,7 @@ docker run --rm --network cd-lab -v "$PWD/out":/out cyberdash-lab-nikto -h 172.3
 # Pulizia
 docker rm -f cd-lab-web1 cd-lab-web2 && docker network rm cd-lab
 ```
+
+### Feed NVD
+`nvd-sample.json` è stato estratto da `https://nvd.nist.gov/feeds/json/cve/2.0/nvdcve-2.0-2021.json.gz`
+e `nvdcve-2.0-modified.json.gz` tenendo l'intestazione del feed e i record elencati sopra.
