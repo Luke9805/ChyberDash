@@ -1,3 +1,6 @@
-fastapi==0.115.0 %framework web sul quale si basa il backend%
-uvicorn==0.30.6 %server ASGI per FastAPI%
+# Framework web su cui si basa il backend
+fastapi==0.115.0
+# Server ASGI per FastAPI
+uvicorn==0.30.6
+# Client HTTP usato per chiamare Ollama
 httpx==0.27.2

@@ -79,7 +79,7 @@ export const incidents: Incident[] = [
       },
     ],
     llm: {
-      model: 'llama3.1:8b-instruct-q4_K_M',
+      model: 'qwen3.5:9b',
       generatedAt: '2026-12-10T13:01:49Z',
       durationS: 37.2,
       riskDescription:
@@ -145,7 +145,7 @@ export const incidents: Incident[] = [
       },
     ],
     llm: {
-      model: 'llama3.1:8b-instruct-q4_K_M',
+      model: 'qwen3.5:9b',
       generatedAt: '2026-12-10T12:03:18Z',
       durationS: 41.6,
       riskDescription:
@@ -172,7 +172,7 @@ export const incidents: Incident[] = [
     nikto: [],
     cves: [],
     llm: {
-      model: 'llama3.1:8b-instruct-q4_K_M',
+      model: 'qwen3.5:9b',
       generatedAt: '2026-12-10T10:01:21Z',
       durationS: 28.4,
       riskDescription:
@@ -192,7 +192,7 @@ export const settings: Settings = {
   notifyThreshold: 'alta',
   notifyChannel: 'email',
   notifyTarget: 'admin@rete.locale',
-  ollamaModel: 'llama3.1:8b-instruct-q4_K_M',
+  ollamaModel: 'qwen3.5:9b',
   retentionDays: 90,
 }
 
@@ -200,6 +200,6 @@ export const engineStatus: EngineStatus[] = [
   { container: 'scanner-nmap', status: 'in attesa', detail: 'Prossima scansione 15:00' },
   { container: 'scanner-nikto', status: 'in attesa', detail: 'Avviato solo su variazioni web' },
   { container: 'backend', status: 'attivo', detail: 'API e parsing XML' },
-  { container: 'ollama', status: 'attivo', detail: 'llama3.1:8b caricato' },
+  { container: 'ollama', status: 'attivo', detail: 'qwen3.5:9b caricato' },
   { container: 'database', status: 'attivo', detail: `${SNAPSHOT_COUNT} snapshot · conservazione 90 gg` },
 ]
