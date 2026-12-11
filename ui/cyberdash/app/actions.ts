@@ -2,8 +2,10 @@
 
 // Server Action dimostrative. Quando il backend Python sarà pronto, queste funzioni
 // inoltreranno la richiesta alle sue API (ad esempio POST /scans e PUT /settings).
+// Una Server Action si può invocare con una POST diretta: ognuna verifica da sé la sessione.
 
 import { getSettings, getSnapshots } from '@/lib/api'
+import { getSession } from '@/lib/auth'
 import { hosts } from '@/lib/mock-data'
 import { SEVERITY_ORDER } from '@/lib/severity'
 import type { ScanProfile, Settings, Snapshot } from '@/lib/types'
@@ -23,6 +25,7 @@ export type ScanResult = { ok: true; snapshot: Snapshot } | { ok: false; error: 
 
 /** Scansione manuale (EI "avvio scansione manuale"): accetta solo bersagli nelle sottoreti autorizzate (RNF-5). */
 export async function runManualScan(rawTarget: string, profile: ScanProfile): Promise<ScanResult> {
+  await getSession()
   const target = rawTarget.trim()
   if (!target) return { ok: false, error: 'Inserisci un indirizzo IP o un hostname.' }
 
@@ -62,6 +65,7 @@ export type SaveResult = { ok: true; settings: Settings } | { ok: false; errors:
 
 /** Salvataggio delle impostazioni con validazione lato server. */
 export async function saveSettings(input: Settings): Promise<SaveResult> {
+  await getSession()
   const errors: Partial<Record<keyof Settings, string>> = {}
   if (!Number.isInteger(input.intervalMin) || input.intervalMin < 5 || input.intervalMin > 1440) errors.intervalMin = 'Intervallo tra 5 e 1440 minuti.'
   if (input.targetSubnets.length === 0) errors.targetSubnets = 'Indica almeno una sottorete.'

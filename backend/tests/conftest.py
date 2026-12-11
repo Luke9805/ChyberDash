@@ -18,3 +18,14 @@ def engine():
 def session(engine):
     with Session(engine) as session:
         yield session
+
+
+@pytest.fixture(autouse=True)
+def auth_secret(monkeypatch):
+    """Chiave fissa per i token nei test (in produzione: AUTH_SECRET o data/auth/secret.key)."""
+    from app import auth
+
+    monkeypatch.setenv("AUTH_SECRET", "chiave-di-test-lunga-almeno-trentadue-caratteri")
+    auth.get_secret.cache_clear()
+    yield
+    auth.get_secret.cache_clear()

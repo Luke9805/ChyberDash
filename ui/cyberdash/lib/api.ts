@@ -3,7 +3,12 @@
 // esporrà le sue API basterà sostituire il corpo delle funzioni con una fetch, ad esempio:
 //   const res = await fetch(`${process.env.CYBERDASH_API_URL}/incidents`)
 //   return (await res.json()) as Incident[]
+//
+// Ogni funzione verifica prima la sessione (getSession): senza login non si leggono dati,
+// anche se una pagina venisse richiesta senza passare dal Proxy.
 
+import 'server-only'
+import { getSession } from './auth'
 import { diffSnapshots } from './diff'
 import * as mock from './mock-data'
 import { buildPipeline } from './pipeline'
@@ -21,24 +26,29 @@ export type HistoryEntry = {
 }
 
 export async function getSettings(): Promise<Settings> {
+  await getSession()
   return mock.settings
 }
 
 export async function getEngineStatus(): Promise<EngineStatus[]> {
+  await getSession()
   return mock.engineStatus
 }
 
 /** Snapshot dal più recente al più vecchio. */
 export async function getSnapshots(): Promise<Snapshot[]> {
+  await getSession()
   return mock.snapshots
 }
 
 export async function getIncidents(): Promise<Incident[]> {
+  await getSession()
   return mock.incidents
 }
 
 /** Stato corrente degli host, ricavato dall'ultimo snapshot. */
 export async function getHosts(): Promise<HostOverview[]> {
+  await getSession()
   const [latest] = mock.snapshots
   return mock.hosts.map((host) => {
     const scan = latest.hosts.find((item) => item.ip === host.ip)!
@@ -52,6 +62,7 @@ export async function getHosts(): Promise<HostOverview[]> {
 
 /** Storico delle scansioni con il confronto rispetto allo snapshot precedente (RS-1.2, RS-1.3). */
 export async function getHistory(): Promise<HistoryEntry[]> {
+  await getSession()
   const settings = await getSettings()
   return mock.snapshots.map((snapshot, index) => {
     const previous = mock.snapshots[index + 1] ?? null

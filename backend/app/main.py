@@ -4,9 +4,12 @@ import os
 from contextlib import asynccontextmanager, suppress
 
 import httpx
-from fastapi import FastAPI
+from fastapi import Depends, FastAPI
+from sqlmodel import Session
 
 from .api import router as api_router
+from .api.deps import require_user
+from .auth import ensure_admin
 from .cve.db import cve_engine, init_cve_db
 from .db import engine, init_db
 from .jobqueue import DATA_DIR
@@ -23,6 +26,8 @@ OLLAMA_MODEL = os.environ.get("OLLAMA_MODEL", "qwen3.5:9b")
 async def lifespan(_app: FastAPI):
     # Crea le tabelle mancanti e le impostazioni di default al primo avvio.
     init_db()
+    with Session(engine) as session:
+        ensure_admin(session)  # primo amministratore da ADMIN_USER / ADMIN_PASSWORD
     init_cve_db(cve_engine)  # vuoto finché non si esegue python -m app.cve.update
     # Il watcher legge la coda su file degli scanner; WATCHER_ENABLED=0 lo disattiva (test, sviluppo).
     tasks = []
@@ -53,7 +58,7 @@ def health():
     return {"status": "ok"}
 
 
-@app.get("/ai/test")
+@app.get("/ai/test", dependencies=[Depends(require_user)])
 def ai_test():
     r = httpx.post(
         f"{OLLAMA_URL}/api/generate",

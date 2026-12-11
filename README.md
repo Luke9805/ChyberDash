@@ -43,6 +43,9 @@ Variabili principali (`.env` non va su git):
 | `NIKTO_MAXTIME` | `600` | Durata massima di una scansione Nikto (secondi) |
 | `NIKTO_TIMEOUT_S` | `1800` | Dopo questo tempo senza risposta da `scanner-nikto`, l'incident prosegue senza Nikto |
 | `WATCHER_INTERVAL_S` | `5` | Ogni quanto il backend controlla gli XML in arrivo |
+| `ADMIN_USER`, `ADMIN_PASSWORD` | vuote (`admin` nel `.env.example`) | Primo amministratore, creato al primo avvio se non esiste nessun utente (password di almeno 12 caratteri) |
+| `AUTH_SECRET` | vuota | Chiave dei token (almeno 32 caratteri). Vuota: il backend ne genera una in `data/auth/secret.key` |
+| `AUTH_TOKEN_HOURS` | `8` | Durata di una sessione |
  
 Se la porta è occupata (su Windows alcune porte sono riservate: `netsh interface ipv4 show excludedportrange protocol=tcp`),
 cambia `BACKEND_PORT` nel tuo `.env`.
@@ -72,10 +75,14 @@ L'XML di Nmap lanciato a mano in `data/scans/incoming/` viene importato dal back
 quello di Nikto resta dov'è (il backend importa solo i propri job `nikto-*.xml`).
  
 ## 3. Backend
+Tutte le API tranne `/health` richiedono il login (vedi [Accesso](#accesso-alla-dashboard-e-alle-api)). Per i test da terminale:
 ```bash
-curl localhost:18000/health        # {"status":"ok"}
-curl localhost:18000/engine        # stato di scanner, backend, Ollama e database
-curl localhost:18000/scans/files   # XML in attesa, archiviati e scartati
+curl localhost:18000/health        # {"status":"ok"}, senza login
+TOKEN=$(curl -s localhost:18000/auth/login -H 'content-type: application/json' \
+  -d '{"username": "admin", "password": "<ADMIN_PASSWORD>"}' | python3 -c 'import json,sys; print(json.load(sys.stdin)["token"])')
+AUTH="Authorization: Bearer $TOKEN"
+curl -H "$AUTH" localhost:18000/engine        # stato di scanner, backend, Ollama e database
+curl -H "$AUTH" localhost:18000/scans/files   # XML in attesa, archiviati e scartati
 ```
 Documentazione interattiva di tutte le API: <http://localhost:18000/docs> (vedi [API per la dashboard](#api-per-la-dashboard)).
  
@@ -143,7 +150,7 @@ caratteri di shell. Il backend accetta scansioni manuali solo su IP o reti CIDR 
 **Autorizzare una sottorete.** Di default nessuna rete viene scansionata. Finché la pagina Impostazioni della dashboard
 non è collegata (Fase 9), si usa l'API (il corpo contiene tutte le impostazioni, come in `GET /settings`):
 ```bash
-curl -X PUT localhost:18000/settings -H 'content-type: application/json' -d '{"intervalMin": 30,
+curl -X PUT localhost:18000/settings -H "$AUTH" -H 'content-type: application/json' -d '{"intervalMin": 30,
   "targetSubnets": ["172.18.0.0/16"], "notifyThreshold": "alta", "notifyChannel": "email",
   "notifyTarget": "admin@example.org", "ollamaModel": "qwen3.5:9b", "retentionDays": 90}'
 ```
@@ -170,8 +177,44 @@ il JSON ha gli stessi campi (camelCase) di `ui/cyberdash/lib/types.ts`, verifica
 | `GET /engine` | `getEngineStatus()` | Stato da heartbeat degli scanner e da Ollama: il backend non accede al socket Docker |
 
 La scansione manuale è **asincrona**: Nmap può durare minuti, quindi `POST /scans` restituisce subito l'id del job e
-la dashboard ne segue lo stato. Per ora le API **non richiedono autenticazione** (arriva con la Fase 8): la porta del
-backend è pubblicata solo su `127.0.0.1`.
+la dashboard ne segue lo stato.
+
+## Accesso alla dashboard e alle API
+Solo gli amministratori autenticati vedono i dati e cambiano le impostazioni (RS-3.1).
+
+**Primo avvio.** Impostare nel `.env` `ADMIN_USER` e `ADMIN_PASSWORD` (almeno 12 caratteri), poi avviare il backend:
+se il database non ha ancora utenti, il backend crea l'amministratore e lo scrive nel log
+(`amministratore admin creato`). Dopo il primo avvio cambiare `ADMIN_PASSWORD` nel `.env` non ha più effetto:
+la password si cambia dalle API o da riga di comando.
+
+**Come funziona.**
+- `POST /auth/login` con `{"username", "password"}` restituisce `{"token", "expiresAt", "username"}`. Il token (JWT firmato,
+  valido `AUTH_TOKEN_HOURS` ore) va inviato in ogni richiesta come `Authorization: Bearer <token>`; senza, la risposta è 401.
+- Le password sono salvate solo come hash **scrypt** con sale casuale; utente inesistente e password errata danno lo stesso errore.
+- Dopo **5 tentativi falliti in 15 minuti** il nome utente viene bloccato per 15 minuti (429 con `Retry-After`).
+- Cambiando password (`POST /auth/password` con `{"currentPassword", "newPassword"}`) i token già rilasciati smettono di valere.
+- La chiave che firma i token è `AUTH_SECRET` oppure `data/auth/secret.key` (generata al primo login, leggibile solo da root).
+  Cancellarla chiude tutte le sessioni aperte.
+
+**Nella dashboard** il login avviene su `/login`: il server Next.js chiama il backend (`CYBERDASH_API_URL`, default
+`http://127.0.0.1:18000`) e salva il token in un cookie `httpOnly` (`cyberdash_session`), che il JavaScript della
+pagina non può leggere. `proxy.ts` manda al login chi non ha il cookie; ogni pagina e ogni Server Action verifica
+comunque la sessione col backend (`/auth/me`). Il cookie non ha il flag `Secure` perché la dashboard è servita in HTTP
+su `127.0.0.1`: dietro un proxy HTTPS impostare `COOKIE_SECURE=true`.
+
+Avviare la dashboard in sviluppo (finché non ha un container, Fase 10), con il backend acceso:
+```bash
+cd ui/cyberdash && npm install
+CYBERDASH_API_URL=http://127.0.0.1:18000 npm run dev    # http://localhost:3000 → login
+```
+Per ora le pagine mostrano ancora i dati dimostrativi: il collegamento alle API arriva con la Fase 9.
+
+**Gestione utenti** (da riga di comando, dentro il container):
+```bash
+docker compose exec backend python -m app.auth create-user mario      # chiede la password due volte
+docker compose exec backend python -m app.auth set-password admin     # chiude le sessioni aperte di admin
+docker compose exec backend python -m app.auth list-users
+```
 
 ## Database CVE offline
 Le vulnerabilità note vengono cercate in un database locale (`data/cve.db`), costruito dai feed pubblici di NVD.
@@ -239,7 +282,7 @@ docker compose exec ollama ollama pull qwen3.5:9b
 Controlla che il backend raggiunga Ollama e prova l'endpoint:
 ```bash
 docker compose exec backend python -c "import httpx; print(httpx.get('http://ollama:11434').text)"   # "Ollama is running"
-curl localhost:18000/ai/test
+curl -H "$AUTH" localhost:18000/ai/test     # $AUTH: vedi il passo 3
 ```
 `/ai/test` usa un prompt fisso (non legge ancora gli scan) e risponde in circa 30 s su CPU.
 La prima richiesta è più lenta perché il modello va caricato in memoria.
@@ -285,6 +328,12 @@ docker compose down -v     # ATTENZIONE: cancella anche i volumi, modelli compre
 | Un job finisce in `data/jobs/*/failed/` | Bersaglio o profilo non validi, oppure scansione fallita: vedi `data/status/*-last-error.log` |
 | Log del backend: "database CVE vuoto" | Importare i feed: `docker compose exec backend python -m app.cve.update` |
 | Backend: `no such column` o `no such table` dopo un aggiornamento | Non ci sono ancora migrazioni: cancellare `data/cyberdash.db*` (si perde lo storico) |
+| Login: "Nome utente o password errati" al primo avvio | Utente non creato: nel log del backend cercare `nessun utente` o `amministratore non creato` (password sotto i 12 caratteri). Correggere il `.env` e riavviare, oppure `python -m app.auth create-user` |
+| Login: "Troppi tentativi falliti" | Blocco dopo 5 errori: attendere 15 minuti o riavviare il backend (il contatore è in memoria) |
+| Login: "Il backend non risponde" | Backend spento o `CYBERDASH_API_URL` sbagliato nella dashboard |
+| Backend non parte: `AUTH_SECRET deve avere almeno 32 caratteri` | Generarne una con `openssl rand -base64 48` o lasciarla vuota |
+| Le API rispondono `401 Accesso richiesto` | Manca l'header `Authorization: Bearer <token>` (vedi il passo 3) |
+| `401 Sessione scaduta` / `non più valida` | Token scaduto o password cambiata: rifare il login |
 | `/ai/test`: errore 404 da Ollama | Modello non scaricato o nome diverso: `ollama list` e `ollama pull` |
 | `/ai/test`: `ReadTimeout` | Modello lento o in caricamento: attendere e riprovare |
 | File in `data/` di proprietà root (Linux) | `sudo chown -R $USER data` |

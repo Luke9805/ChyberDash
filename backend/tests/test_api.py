@@ -73,6 +73,8 @@ def client(engine, data, cve_engine, probe):
         deps.get_data_dir: lambda: data,
         deps.get_cve_engine: lambda: cve_engine,
         deps.get_ollama_probe: lambda: probe,
+        # L'autenticazione ha i suoi test (test_auth.py): qui l'utente è già autenticato.
+        deps.require_user: lambda: models.User(id=1, username="admin", password_hash="-"),
     }
     # Senza "with": il lifespan (watcher e worker LLM veri) non parte.
     yield TestClient(app)

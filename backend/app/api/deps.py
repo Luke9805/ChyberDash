@@ -4,11 +4,13 @@ from pathlib import Path
 from typing import Annotated
 
 import httpx
-from fastapi import Depends
+from fastapi import Depends, HTTPException
+from fastapi.security import HTTPAuthorizationCredentials, HTTPBearer
 from sqlalchemy.engine import Engine
 from sqlmodel import Session
 
-from .. import jobqueue
+from .. import jobqueue, models
+from ..auth import AuthError, user_from_token
 from ..cve.db import cve_engine
 from ..db import get_session
 from ..llm import OLLAMA_URL
@@ -44,3 +46,23 @@ def get_ollama_probe():
 DataDirDep = Annotated[Path, Depends(get_data_dir)]
 CveEngineDep = Annotated[Engine, Depends(get_cve_engine)]
 OllamaProbeDep = Annotated[object, Depends(get_ollama_probe)]
+
+
+bearer = HTTPBearer(auto_error=False)
+
+
+def require_user(
+    session: Annotated[Session, Depends(get_session)],
+    credentials: Annotated[HTTPAuthorizationCredentials | None, Depends(bearer)],
+) -> models.User:
+    """Tutte le API tranne /health e /auth/login richiedono il token rilasciato dal login (RS-3.1)."""
+    challenge = {"WWW-Authenticate": "Bearer"}
+    if credentials is None:
+        raise HTTPException(401, "Accesso richiesto", headers=challenge)
+    try:
+        return user_from_token(session, credentials.credentials)
+    except AuthError as error:
+        raise HTTPException(401, str(error), headers=challenge) from error
+
+
+CurrentUserDep = Annotated[models.User, Depends(require_user)]

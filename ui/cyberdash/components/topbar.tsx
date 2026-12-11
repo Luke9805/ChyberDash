@@ -7,6 +7,7 @@ import { Icon } from './icon'
 import { SeverityPill } from './ui'
 import { formatTime } from '@/lib/format'
 import type { EngineStatus, Incident } from '@/lib/types'
+import { logout } from '@/app/login/actions'
 
 const NAV = [
   { href: '/', label: 'Panoramica', icon: 'grid' },
@@ -18,7 +19,14 @@ const NAV = [
 
 type Menu = 'engine' | 'bell' | 'user' | null
 
-export function Topbar({ engine, alerts, openIncidents }: { engine: EngineStatus[]; alerts: Incident[]; openIncidents: number }) {
+/** Iniziali per l'avatar: "mario.rossi" → "MR", "admin" → "AD". */
+function initials(username: string): string {
+  const parts = username.split(/[\s._-]+/).filter(Boolean)
+  const letters = parts.length > 1 ? parts[0][0] + parts[1][0] : username.slice(0, 2)
+  return letters.toUpperCase()
+}
+
+export function Topbar({ engine, alerts, openIncidents, username }: { engine: EngineStatus[]; alerts: Incident[]; openIncidents: number; username: string }) {
   const pathname = usePathname()
   const [menu, setMenu] = useState<Menu>(null)
   const toggle = (value: Menu) => setMenu((current) => (current === value ? null : value))
@@ -85,13 +93,16 @@ export function Topbar({ engine, alerts, openIncidents }: { engine: EngineStatus
         <Link className="icon-button" href="/impostazioni" aria-label="Impostazioni"><Icon name="settings" /></Link>
 
         <div className="popover">
-          <button className="avatar" onClick={() => toggle('user')} aria-label="Account" aria-expanded={menu === 'user'}>AD</button>
+          <button className="avatar" onClick={() => toggle('user')} aria-label={`Account di ${username}`} aria-expanded={menu === 'user'}>{initials(username)}</button>
           {menu === 'user' && (
             <div className="popover-panel" style={{ width: 220 }}>
               <p className="eyebrow">Amministratore di rete</p>
-              <Link className="popover-row" href="/login" onClick={() => setMenu(null)} style={{ gridTemplateColumns: '16px 1fr' }}>
-                <Icon name="logout" size={15} /><span>Esci</span>
-              </Link>
+              <p className="popover-row" style={{ gridTemplateColumns: '1fr', margin: 0 }}><strong>{username}</strong></p>
+              <form action={logout}>
+                <button className="popover-row" type="submit" style={{ gridTemplateColumns: '16px 1fr', cursor: 'pointer' }}>
+                  <Icon name="logout" size={15} /><span>Esci</span>
+                </button>
+              </form>
             </div>
           )}
         </div>

@@ -10,3 +10,5 @@ sqlmodel==0.0.22
 defusedxml==0.7.1
 # Lettura in streaming dei feed CVE di NVD (file da centinaia di MB)
 ijson==3.6.0
+# Token di accesso firmati (JWT HS256) per la dashboard
+PyJWT==2.15.1

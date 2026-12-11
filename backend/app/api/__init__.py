@@ -4,10 +4,15 @@ Gli endpoint ricalcano le funzioni di ui/cyberdash/lib/api.ts e le Server Action
 ui/cyberdash/app/actions.ts; il formato JSON è quello di ui/cyberdash/lib/types.ts.
 """
 
-from fastapi import APIRouter
+from fastapi import APIRouter, Depends
 
-from . import engine, incidents, inventory, scans, settings
+from . import auth_routes, engine, incidents, inventory, scans, settings
+from .deps import require_user
 
 router = APIRouter()
+router.include_router(auth_routes.router)  # /auth/login è pubblico, /auth/me e /auth/password no
+# Tutto il resto richiede un utente autenticato (RS-3.1).
+protected = APIRouter(dependencies=[Depends(require_user)])
 for module in (settings, inventory, incidents, scans, engine):
-    router.include_router(module.router)
+    protected.include_router(module.router)
+router.include_router(protected)

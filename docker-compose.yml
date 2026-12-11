@@ -45,6 +45,11 @@ services:
       WATCHER_INTERVAL_S: ${WATCHER_INTERVAL_S:-5}
       NIKTO_TIMEOUT_S: ${NIKTO_TIMEOUT_S:-1800}
       OLLAMA_TIMEOUT_S: ${OLLAMA_TIMEOUT_S:-180}
+      # Accesso alla dashboard (RS-3.1): primo amministratore e chiave dei token.
+      ADMIN_USER: ${ADMIN_USER:-}
+      ADMIN_PASSWORD: ${ADMIN_PASSWORD:-}
+      AUTH_SECRET: ${AUTH_SECRET:-}
+      AUTH_TOKEN_HOURS: ${AUTH_TOKEN_HOURS:-8}
     depends_on:
       ollama:
         condition: service_healthy
