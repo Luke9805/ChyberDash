@@ -92,6 +92,18 @@ docker run --rm -v "$PWD":/repo:ro -w /repo/backend python:3.12-slim sh -c \
 `tests/test_contract.py` controlla che i campi delle API coincidano con quelli della dashboard:
 se si rinomina un campo da una sola parte, il test fallisce indicando quale.
 
+### Dalla scansione alle decisioni
+| File | Ruolo |
+|---|---|
+| `backend/app/parsers/nmap.py` | XML di Nmap → host e porte aperte (con CPE e TLS). Rifiuta file troncati o sospetti |
+| `backend/app/parsers/nikto.py` | XML di Nikto → rilievi (scarta i segnaposto difettosi di Nikto 2.1.6) |
+| `backend/app/snapshots.py` | Salva la scansione come snapshot; gli host noti assenti dall'XML diventano **offline** (Nmap non riporta gli host spenti) |
+| `backend/app/diff.py` | Confronto con l'ultima scansione di ogni host: porte aperte, chiuse, servizi cambiati |
+| `backend/app/pipeline.py` | Regole RS-1.3/1.4: nessuna variazione → solo storico; porta web → Nikto; porta non web → CVE diretto |
+
+Le fixture in `backend/tests/fixtures/` sono scansioni reali di un laboratorio Docker (istruzioni nel README della cartella).
+Nikto va lanciato sempre con `-ssl` o `-nossl`: senza, può scambiare una porta HTTP per HTTPS e dare falsi positivi.
+
 ## 4. Modulo IA (Ollama)
 Scarica il modello (una sola volta, circa 6,6 GB; resta nel volume Docker `ollama-data`):
 ```bash
