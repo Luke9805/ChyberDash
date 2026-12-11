@@ -60,8 +60,12 @@ def save_scan(
     kind: str = "periodica",
     profile: str = "servizi",
     source_file: str | None = None,
+    commit: bool = True,
 ) -> tuple[models.Snapshot, SnapshotDiff]:
     """Salva una scansione Nmap come snapshot e la confronta con lo storico.
+
+    Con commit=False lo snapshot riceve l'id ma la transazione resta aperta: il watcher
+    salva snapshot e incident insieme, così un riavvio a metà non lascia dati parziali.
 
     Nmap non riporta gli host spenti: gli host già noti che rientrano nei bersagli
     della scansione ma non compaiono nell'XML vengono registrati come offline.
@@ -101,8 +105,11 @@ def save_scan(
     )
     session.add(snapshot)
     _update_inventory(session, hosts, scan.started_at)
-    session.commit()
-    session.refresh(snapshot)
+    if commit:
+        session.commit()
+        session.refresh(snapshot)
+    else:
+        session.flush()
     return snapshot, diff
 
 

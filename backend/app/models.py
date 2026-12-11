@@ -100,10 +100,31 @@ class Incident(SQLModel, table=True):
     nikto_run: bool = False
     raw_nikto: Optional[str] = None
     notified: bool = False
+    # A che punto è l'analisi: nikto (attende lo scanner) → cve → llm → completo.
+    # Serve al backend per riprendere il lavoro dopo un riavvio; la dashboard mostra solo gli incident completi.
+    stage: str = Field(default="completo", index=True)
 
+    nikto_runs: list["NiktoRun"] = Relationship(back_populates="incident", sa_relationship_kwargs=CASCADE)
     nikto: list["NiktoFinding"] = Relationship(back_populates="incident", sa_relationship_kwargs=CASCADE)
     cves: list["CveMatch"] = Relationship(back_populates="incident", sa_relationship_kwargs=CASCADE)
     llm: Optional["LlmReport"] = Relationship(back_populates="incident", sa_relationship_kwargs={**CASCADE, "uselist": False})
+
+
+class NiktoRun(SQLModel, table=True):
+    """Scansione Nikto chiesta allo scanner tramite la coda su file (/data/jobs/nikto/<name>.json)."""
+
+    id: Optional[int] = Field(default=None, primary_key=True)
+    name: str = Field(unique=True, index=True)  # nome del job e dell'XML prodotto (nikto-<esadecimale>)
+    incident_id: int = Field(foreign_key="incident.id", index=True, ondelete="CASCADE")
+    host: str = Field(max_length=45)
+    port: int
+    ssl: bool = False
+    state: str = Field(default="in coda", index=True)  # in coda | completato | fallito
+    created_at: datetime = Field(default_factory=utcnow)
+    finished_at: Optional[datetime] = None
+    error: Optional[str] = None
+
+    incident: Optional[Incident] = Relationship(back_populates="nikto_runs")
 
 
 class NiktoFinding(SQLModel, table=True):
