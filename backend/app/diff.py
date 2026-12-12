@@ -24,17 +24,17 @@ def diff_host(previous: HostInfo | None, current: HostInfo, coverage: Coverage =
     `previous` è None se l'host non era mai stato visto: tutte le sue porte sono nuove.
     `coverage` sono le porte controllate dalla scansione attuale (None = tutte): una porta che non
     compare ma che la scansione non ha controllato (es. 8443 in una "rapida") non è chiusa, è solo
-    non verificata. Se l'host è offline le sue porte risultano tutte chiuse.
+    non verificata. Allo stesso modo, se l'host è offline si registra solo il cambio di stato.
     Restituisce None se non è cambiato nulla.
     """
     before = {port.key: port for port in (previous.ports if previous else [])}
     after = {port.key: port for port in current.ports}
-    checked = None if current.status == "offline" else coverage
-    # Host già spento e ancora spento: le sue porte sono state contate come chiuse quando si è spento.
-    still_offline = previous is not None and previous.status == current.status == "offline"
+    # Host spento o irraggiungibile: le sue porte non sono state verificate, quindi non risultano chiuse.
+    # Lo storico registra il cambio di stato; al ritorno si confronta con le porte dell'ultima volta online.
+    offline = current.status == "offline"
 
     added = [port for key, port in after.items() if key not in before]
-    removed = [] if still_offline else [port for key, port in before.items() if key not in after and covers(checked, key)]
+    removed = [] if offline else [port for key, port in before.items() if key not in after and covers(coverage, key)]
     changed = [
         PortChange(before[key], port)
         for key, port in after.items()

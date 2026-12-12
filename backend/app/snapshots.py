@@ -9,14 +9,17 @@ import ipaddress
 from collections.abc import Iterable
 
 from sqlalchemy import and_, func, or_
+from sqlalchemy.orm import selectinload
 from sqlmodel import Session, col, select
 
 from . import models
 from .diff import diff_scan
-from .domain import UNIDENTIFIED_SERVICES, Coverage, HostInfo, NmapScan, PortInfo, SnapshotDiff, coverage_from_specs
+from .domain import UNIDENTIFIED_SERVICES, Coverage, HostInfo, NmapScan, PortInfo, SnapshotDiff, coverage_from_specs, covers
 
-# Scansioni di un host lette per volta, e al massimo, per ricostruirne l'ultimo stato noto.
-_STATE_BATCH = 50
+# Ricostruzione dell'ultimo stato noto: righe di storico lette per blocco (per host ancora da completare,
+# di solito ne bastano 1-2) e massimo di scansioni lette per host.
+_STATE_ROWS_PER_HOST = 2
+_STATE_MIN_ROWS = 20
 _STATE_MAX_SCANS = 2000
 
 
@@ -99,8 +102,38 @@ def comparable(session: Session, host: HostInfo, taken_at) -> HostInfo:
     return dataclasses.replace(host, ports=ports)
 
 
-def known_state(session: Session, ip: str, taken_at, wanted: Coverage = None) -> HostInfo | None:
-    """Ultimo stato noto di un host prima di `taken_at`: è il termine di confronto di una nuova scansione.
+@dataclasses.dataclass
+class _StateBuilder:
+    """Stato in costruzione di un host mentre si scorre il suo storico (vedi known_states)."""
+
+    latest: models.HostScan | None = None
+    ports: dict[tuple[int, str], PortInfo] = dataclasses.field(default_factory=dict)
+    covered: dict[str, set[int]] = dataclasses.field(default_factory=dict)
+    scans: int = 0
+    complete: bool = False
+
+    def add(self, scan: models.HostScan, coverage: Coverage, wanted: Coverage) -> None:
+        self.scans += 1
+        self.latest = self.latest or scan
+        if scan.status == "online":
+            for port in scan.ports:
+                key = (port.port, port.protocol)
+                if key not in self.ports and key[0] not in self.covered.get(key[1], ()):
+                    self.ports[key] = to_port_info(port)
+            if coverage is None:  # copertura sconosciuta = tutte le porte: niente di più vecchio conta
+                self.complete = True
+                return
+            for protocol, numbers in coverage.items():
+                self.covered.setdefault(protocol, set()).update(numbers)
+            if wanted is not None and all(numbers <= self.covered.get(protocol, set()) for protocol, numbers in wanted.items()):
+                self.complete = True
+                return
+        if self.scans >= _STATE_MAX_SCANS:
+            self.complete = True
+
+
+def known_states(session: Session, ips: Iterable[str], taken_at, wanted: Coverage = None) -> dict[str, HostInfo]:
+    """Ultimo stato noto di ogni host prima di `taken_at`: è il termine di confronto di una nuova scansione.
 
     - Stato, nome e latenza vengono dall'ultima scansione dell'host.
     - Le porte vengono dall'ultima scansione in cui l'host era **online**: un dispositivo che si spegne
@@ -112,52 +145,69 @@ def known_state(session: Session, ip: str, taken_at, wanted: Coverage = None) ->
     `wanted` sono le porte controllate dalla scansione da confrontare: basta che lo stato sia esatto su
     quelle, quindi la lettura dello storico si ferma appena sono tutte coperte (di solito alla prima
     scansione online con lo stesso profilo). None = tutte le porte.
-    Restituisce None se l'host non era mai stato visto.
+
+    Lo storico di tutti gli host si legge insieme, a blocchi, dal più recente: poche query anche per una
+    LAN intera, perché la stessa funzione serve all'API dello storico per ogni snapshot mostrato.
+    Gli host mai visti prima non compaiono nel risultato.
     """
-    latest: models.HostScan | None = None
-    ports: dict[tuple[int, str], PortInfo] = {}
-    covered: dict[str, set[int]] = {}
-
-    def is_covered(key: tuple[int, str]) -> bool:
-        return key[0] in covered.get(key[1], ())
-
-    offset = 0
-    complete = False
-    while not complete and offset < _STATE_MAX_SCANS:
-        rows = session.exec(
+    builders = {ip: _StateBuilder() for ip in dict.fromkeys(ips)}
+    coverages: dict[int, Coverage] = {}  # copertura di ogni snapshot letto, calcolata una volta sola
+    cursor: tuple | None = None  # (taken_at, id) dell'ultima riga letta: le righe più recenti sono già state viste
+    while True:
+        pending = [ip for ip, builder in builders.items() if not builder.complete]
+        if not pending:
+            break
+        batch = max(_STATE_MIN_ROWS, _STATE_ROWS_PER_HOST * len(pending))
+        query = (
             select(models.HostScan, models.Snapshot)
             .join(models.Snapshot)
-            .where(models.HostScan.ip == ip, models.Snapshot.taken_at < taken_at)
+            .where(col(models.HostScan.ip).in_(pending), models.Snapshot.taken_at < taken_at)
+            .options(selectinload(models.HostScan.ports))
             .order_by(col(models.Snapshot.taken_at).desc(), col(models.HostScan.id).desc())
-            .offset(offset)
-            .limit(_STATE_BATCH)
-        ).all()
+            .limit(batch)
+        )
+        if cursor is not None:
+            query = query.where(or_(
+                models.Snapshot.taken_at < cursor[0],
+                and_(models.Snapshot.taken_at == cursor[0], col(models.HostScan.id) < cursor[1]),
+            ))
+        rows = session.exec(query).all()
         for scan, snapshot in rows:
-            latest = latest or scan
-            if scan.status != "online":
-                continue
-            for port in scan.ports:
-                key = (port.port, port.protocol)
-                if key not in ports and not is_covered(key):
-                    ports[key] = to_port_info(port)
-            coverage = coverage_from_specs(snapshot.scanned_ports)
-            if coverage is None:  # copertura sconosciuta = tutte le porte: niente di più vecchio conta
-                complete = True
-                break
-            for protocol, numbers in coverage.items():
-                covered.setdefault(protocol, set()).update(numbers)
-            if wanted is not None and all(numbers <= covered.get(protocol, set()) for protocol, numbers in wanted.items()):
-                complete = True
-                break
-        if len(rows) < _STATE_BATCH:
-            break
-        offset += _STATE_BATCH
+            builder = builders[scan.ip]
+            if not builder.complete:
+                if snapshot.id not in coverages:
+                    coverages[snapshot.id] = coverage_from_specs(snapshot.scanned_ports)
+                builder.add(scan, coverages[snapshot.id], wanted)
+        if len(rows) < batch:
+            break  # storico finito
+        cursor = (rows[-1][1].taken_at, rows[-1][0].id)
 
-    if latest is None:
+    states = {}
+    for ip, builder in builders.items():
+        if builder.latest is None:
+            continue
+        latest = builder.latest
+        ordered = sorted(builder.ports.values(), key=lambda port: (port.protocol, port.port))
+        state = HostInfo(ip=ip, status=latest.status, hostname=latest.hostname, latency_ms=latest.latency_ms, ports=ordered)
+        states[ip] = comparable(session, state, taken_at)
+    return states
+
+
+def known_state(session: Session, ip: str, taken_at, wanted: Coverage = None) -> HostInfo | None:
+    """Ultimo stato noto di un solo host (vedi known_states); None se non era mai stato visto."""
+    return known_states(session, [ip], taken_at, wanted).get(ip)
+
+
+def _with_ports(coverage: Coverage, hosts: Iterable[HostInfo]) -> Coverage:
+    """Porte su cui lo stato precedente deve essere esatto: quelle controllate più quelle trovate aperte
+    (con Nmap coincidono, ma così il confronto resta esatto anche con un XML senza <scaninfo> completo)."""
+    if coverage is None:
         return None
-    ordered = sorted(ports.values(), key=lambda port: (port.protocol, port.port))
-    state = HostInfo(ip=ip, status=latest.status, hostname=latest.hostname, latency_ms=latest.latency_ms, ports=ordered)
-    return comparable(session, state, taken_at)
+    wanted = {protocol: set(numbers) for protocol, numbers in coverage.items()}
+    for host in hosts:
+        for port in host.ports:
+            wanted.setdefault(port.protocol, set()).add(port.port)
+    return {protocol: frozenset(numbers) for protocol, numbers in wanted.items()}
 
 
 def compare_with_history(
@@ -170,12 +220,69 @@ def compare_with_history(
     """
     if baseline:
         return diff_scan(hosts, {}, baseline=True)
-    previous = {}
-    for ip in dict.fromkeys(host.ip for host in hosts):
-        state = known_state(session, ip, taken_at, coverage)
-        if state is not None:
-            previous[ip] = state
+    previous = known_states(session, (host.ip for host in hosts), taken_at, _with_ports(coverage, hosts))
     return diff_scan(hosts, previous, coverage=coverage)
+
+
+def _advance(state: HostInfo | None, scan: HostInfo, coverage: Coverage) -> HostInfo:
+    """Ultimo stato noto dopo una scansione dell'host: stessa regola di known_states, un passo alla volta.
+
+    Online: le porte della scansione più quelle dello stato precedente che la scansione non ha controllato.
+    Offline: restano le porte dell'ultima volta online, cambia solo lo stato.
+    """
+    if scan.status != "online":
+        ports = state.ports if state is not None else []
+        return dataclasses.replace(scan, ports=list(ports))
+    seen = {port.key for port in scan.ports}
+    kept = [] if state is None or coverage is None else [
+        port for port in state.ports if port.key not in seen and not covers(coverage, port.key)
+    ]
+    return dataclasses.replace(scan, ports=sorted([*scan.ports, *kept], key=lambda port: (port.protocol, port.port)))
+
+
+def history_diffs(session: Session, snapshots: list[models.Snapshot]) -> dict[int, SnapshotDiff]:
+    """Confronti di più snapshot (per l'API dello storico), identici a quelli di compare_with_history.
+
+    Invece di ricostruire lo stato di ogni host per ogni snapshot, lo ricostruisce una volta prima del più
+    vecchio e lo fa avanzare snapshot per snapshot: il costo non dipende da quanto sono vecchi i dati.
+    Gli snapshot devono avere host e porte già caricati (selectinload), come in views.snapshots_query.
+    """
+    ordered = sorted(snapshots, key=lambda snapshot: (snapshot.taken_at, snapshot.id))
+    if not ordered:
+        return {}
+    first = ordered[0]
+    is_first_ever = session.exec(
+        select(models.Snapshot.id).where(models.Snapshot.taken_at < first.taken_at).limit(1)
+    ).first() is None
+
+    coverages = {snapshot.id: coverage_from_specs(snapshot.scanned_ports) for snapshot in ordered}
+    hosts_of = {snapshot.id: [to_host_info(scan) for scan in snapshot.hosts] for snapshot in ordered}
+    # Porte su cui lo stato iniziale deve essere esatto: quelle di tutti gli snapshot della finestra.
+    wanted: Coverage = {}
+    for snapshot in ordered:
+        needed = _with_ports(coverages[snapshot.id], hosts_of[snapshot.id])
+        if needed is None:
+            wanted = None
+            break
+        for protocol, numbers in needed.items():
+            wanted[protocol] = wanted.get(protocol, frozenset()) | numbers
+    ips = dict.fromkeys(scan.ip for snapshot in ordered for scan in snapshot.hosts)
+    states: dict[str, HostInfo] = known_states(session, ips, first.taken_at, wanted)
+
+    diffs = {}
+    for index, snapshot in enumerate(ordered):
+        hosts = hosts_of[snapshot.id]
+        coverage = coverages[snapshot.id]
+        if index == 0 and is_first_ever:
+            diffs[snapshot.id] = diff_scan(hosts, {}, baseline=True)
+        else:
+            previous = {
+                host.ip: comparable(session, states[host.ip], snapshot.taken_at) for host in hosts if host.ip in states
+            }
+            diffs[snapshot.id] = diff_scan(hosts, previous, coverage=coverage)
+        for host in hosts:
+            states[host.ip] = _advance(states.get(host.ip), host, coverage)
+    return diffs
 
 
 def save_scan(

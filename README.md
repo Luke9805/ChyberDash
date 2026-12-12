@@ -173,9 +173,15 @@ Prova **end-to-end** sullo stack avviato, con le misure dei requisiti (RNF-1, RN
 `backend/app/snapshots.py`), non solo con la scansione precedente:
 - un dispositivo che va in standby (telefono, portatile) risulta spento, ma quando torna con gli stessi servizi
   non apre un incident, perché le porte vengono dall'ultima volta in cui era acceso;
+- un host spento o irraggiungibile registra solo il cambio di stato (`online → offline`): le sue porte non
+  sono verificate, quindi non risultano chiuse;
 - una scansione `rapida` (100 porte) non "chiude" le porte che non controlla. Nmap scrive le porte
   controllate in `<scaninfo>` e il backend le salva nello snapshot (`scanned_ports`). Una porta chiusa
   davvero viene rilevata dalla prima scansione che la controlla.
+
+Anche la dashboard mostra questi confronti, sia nello Storico sia nella pagina Scansioni di ogni host: li
+calcola il backend (`history_diffs`, incrementale, circa 0,3 s per 100 snapshot), quindi sono esattamente quelli
+che hanno deciso Nikto, CVE e LLM.
 
 Le fixture in `backend/tests/fixtures/` sono scansioni reali di un laboratorio Docker (istruzioni nel README della cartella).
 Nikto va lanciato sempre con `-ssl` o `-nossl`: senza, può scambiare una porta HTTP per HTTPS e dare falsi positivi.

@@ -163,9 +163,9 @@ def test_history_shows_diff_and_pipeline(client, engine, data, cve_engine):
     assert s2["diff"]["fromId"] == "S-1" and s2["diff"]["toId"] == "S-2"
     assert [p["port"] for p in diff["172.30.99.10"]["added"]] == [8080]
     assert diff["172.30.99.11"]["statusChange"] == {"before": "online", "after": "offline"}
-    assert [p["port"] for p in diff["172.30.99.11"]["removed"]] == [80]  # host spento: la porta non è più visibile
+    assert diff["172.30.99.11"]["removed"] == []  # host spento: le porte non sono verificate, cambia solo lo stato
     stages = {st["name"]: (st["status"], st["note"]) for st in s2["pipeline"]["stages"]}
-    assert stages["Confronto"] == ("ok", "3 variazioni")  # 8080 aperta, 80 sparita, .11 offline
+    assert stages["Confronto"] == ("ok", "2 variazioni")  # 8080 aperta, .11 offline
     assert stages["Nikto"] == ("ok", "Porta 8080 · 4 rilievi")
     assert stages["CVE"] == ("ok", "2 CVE correlate")
     assert stages["LLM"][0] == "ok" and stages["LLM"][1].endswith("INC-0001")

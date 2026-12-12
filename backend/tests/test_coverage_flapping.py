@@ -106,9 +106,10 @@ def test_port_checked_and_missing_is_removed():
     assert [port.port for port in diff.removed] == [8443]
 
 
-def test_host_going_offline_closes_every_port_whatever_the_profile():
+def test_host_going_offline_records_only_the_status_change():
+    # Un host irraggiungibile non ha porte verificate: non risultano chiuse, cambia solo lo stato.
     diff = diff_host(online(HTTP, WEB_TLS), HostInfo(ip=IP, status="offline"), coverage_from_specs(RAPIDA))
-    assert {port.port for port in diff.removed} == {80, 8443}
+    assert diff.removed == [] and diff.added == []
     assert diff.status_change == ("online", "offline")
 
 
@@ -193,3 +194,48 @@ def test_history_api_shows_the_same_changes_as_the_pipeline(session):
         (h.ip, [p.port for p in h.added], h.status_change) for h in diff.hosts
     ]
     assert [p.port for p in host_diff(recomputed).added] == [23]
+
+
+def _normalized(diff):
+    return (
+        diff.baseline,
+        sorted(
+            (h.ip, sorted(p.key for p in h.added), sorted(p.key for p in h.removed),
+             sorted((c.before.key, c.before.service, c.after.service) for c in h.changed), h.status_change, h.new_host)
+            for h in diff.hosts
+        ),
+    )
+
+
+@pytest.mark.parametrize("seed", [1, 2, 3])
+def test_history_api_diffs_match_the_import_on_a_random_lan(session, seed):
+    """L'API dello storico calcola i confronti in modo incrementale: devono essere identici a quelli
+    decisi all'import, anche con host intermittenti, scansioni rapide, tcpwrapped e una finestra parziale."""
+    import random
+
+    from sqlmodel import select
+
+    from app.api.views import SNAPSHOT_LOAD
+    from app.snapshots import history_diffs
+
+    rng = random.Random(seed)
+    catalog = [HTTP, WEB_ALT, WEB_TLS, TELNET, PortInfo(port=22, service="ssh", product="OpenSSH", version="9.6"),
+               PortInfo(port=80, service="tcpwrapped"), PortInfo(port=8443, service="tcpwrapped")]
+    expected = {}
+    for n in range(40):
+        hosts = []
+        for i in range(6):
+            if rng.random() < 0.25:
+                continue  # in standby: assente dall'XML
+            chosen = {}
+            for port in rng.sample(catalog, rng.randint(0, 3)):
+                chosen.setdefault(port.key, port)
+            hosts.append(HostInfo(ip=f"10.0.0.{10 + i}", ports=list(chosen.values())))
+        profile = rng.choice([SERVIZI, SERVIZI, RAPIDA, {}])
+        snapshot, diff = save_scan(session, scan(30 * n, *hosts, scanned=profile))
+        expected[snapshot.id] = _normalized(diff)
+
+    snapshots = session.exec(select(models.Snapshot).options(SNAPSHOT_LOAD)).all()
+    for window in (snapshots, snapshots[-15:], snapshots[-1:]):
+        diffs = history_diffs(session, list(window))
+        assert {sid: _normalized(d) for sid, d in diffs.items()} == {s.id: expected[s.id] for s in window}

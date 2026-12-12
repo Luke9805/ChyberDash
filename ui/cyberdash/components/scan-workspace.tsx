@@ -7,7 +7,8 @@ import { getScanJob, runManualScan } from '@/app/actions'
 import { diffHost } from '@/lib/diff'
 import { formatDateTime, formatLatency, nmapOutput, PROFILE_LABEL, portVersion } from '@/lib/format'
 import { SEVERITY_LABEL } from '@/lib/severity'
-import type { HostOverview, HostScan, Incident, ScanJob, ScanProfile, Snapshot } from '@/lib/types'
+import type { HistoryEntry } from '@/lib/api'
+import type { HostDiff, HostOverview, HostScan, Incident, ScanJob, ScanProfile, Snapshot } from '@/lib/types'
 import { Icon } from './icon'
 import { DiffLines, ScoreRing, SeverityPill } from './ui'
 
@@ -15,6 +16,8 @@ type Props = {
   hosts: HostOverview[]
   snapshots: Snapshot[]
   incidents: Incident[]
+  /** Storico con i confronti calcolati dal backend (ultimo stato noto di ogni host). */
+  history: HistoryEntry[]
 }
 
 const STATUS_PILL = { online: 'Online', warning: 'Attenzione', offline: 'Offline' } as const
@@ -33,7 +36,7 @@ function jobMessage(job: ScanJob): string {
   }
 }
 
-export function ScanWorkspace({ hosts, snapshots, incidents }: Props) {
+export function ScanWorkspace({ hosts, snapshots, incidents, history: historyEntries }: Props) {
   const router = useRouter()
   const pathname = usePathname()
   const params = useSearchParams()
@@ -70,7 +73,23 @@ export function ScanWorkspace({ hosts, snapshots, incidents }: Props) {
   })
   const previous = history[1]
   const scan: HostScan | undefined = latest?.scan
-  const diff = latest ? diffHost(previous?.scan, latest.scan) : null
+
+  /** Confronti del backend per snapshot: sono quelli che hanno deciso Nikto, CVE e LLM. Il backend confronta
+   *  con l'ultimo stato noto dell'host (un dispositivo tornato dallo standby non ha porte "nuove", una
+   *  scansione rapida non chiude le porte che non controlla), quindi non si ricalcolano qui. */
+  const backendDiffs = useMemo(() => new Map(historyEntries.map((entry) => [entry.snapshot.id, entry.diff])), [historyEntries])
+
+  /** Variazioni dell'host selezionato in uno snapshot; null se invariato. */
+  function hostDiffAt(index: number): HostDiff | null {
+    const item = history[index]
+    if (!item) return null
+    const fromBackend = backendDiffs.get(item.snapshot.id)
+    // Snapshot fuori dallo storico caricato: confronto semplice con la scansione precedente dell'host.
+    if (!fromBackend) return diffHost(history[index + 1]?.scan, item.scan)
+    return fromBackend.hosts.find((hostDiff) => hostDiff.ip === selectedIp) ?? null
+  }
+
+  const diff = history[0] ? hostDiffAt(0) : null
 
   const hostIncidents = incidents.filter((incident) => incident.host === selectedIp)
   const incident = hostIncidents.find((item) => item.status !== 'risolto')
@@ -79,12 +98,12 @@ export function ScanWorkspace({ hosts, snapshots, incidents }: Props) {
   const rawNikto = incident?.rawNikto
   const output = terminalTab === 'nikto' && rawNikto ? rawNikto : rawNmap
 
-  const hostLastChange = useMemo(() => {
-    for (let i = 0; i < history.length - 1; i++) {
-      if (diffHost(history[i + 1].scan, history[i].scan)) return history[i].snapshot
+  const hostLastChange = (() => {
+    for (let i = 0; i < history.length; i++) {
+      if (hostDiffAt(i)) return history[i].snapshot
     }
     return null
-  }, [history])
+  })()
 
   function selectHost(ip: string) {
     setCompareIds([])
@@ -156,7 +175,8 @@ export function ScanWorkspace({ hosts, snapshots, incidents }: Props) {
     // Di default confronta l'ultimo snapshot con quello precedente all'ultima variazione.
     if (!compareMode && compareIds.length === 0 && previous && latest) {
       const changeIndex = hostLastChange ? history.findIndex((item) => item.snapshot.id === hostLastChange.id) : 0
-      const before = history[changeIndex + 1] ?? previous
+      // Termine di confronto: l'ultima scansione con l'host acceso (da spento non mostra porte da confrontare).
+      const before = history.slice(changeIndex + 1).find((item) => item.scan.status !== 'offline') ?? history[changeIndex + 1] ?? previous
       setCompareIds([latest.snapshot.id, before.snapshot.id])
     }
     setCompareMode((value) => !value)
@@ -211,8 +231,8 @@ export function ScanWorkspace({ hosts, snapshots, incidents }: Props) {
           <>
             <div className="sidebar-head"><p className="eyebrow">Snapshot di {host.hostname ?? host.ip}</p></div>
             <div className="scan-list">
-              {history.map(({ snapshot, scan: item }, index) => {
-                const changed = history[index + 1] && diffHost(history[index + 1].scan, item)
+              {history.map(({ snapshot }, index) => {
+                const changed = hostDiffAt(index)
                 return (
                   <button key={snapshot.id} onClick={() => toggleCompare(snapshot.id)} className={`scan-item ${compareIds.includes(snapshot.id) ? 'compare-selected' : ''}`}>
                     <span className="check-box">{compareIds.includes(snapshot.id) ? '✓' : ''}</span>

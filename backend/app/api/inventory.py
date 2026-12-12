@@ -6,9 +6,12 @@ from typing import Annotated
 from fastapi import APIRouter, HTTPException, Query
 
 from .. import models
+from ..snapshots import history_diffs
+from sqlmodel import col, select
+
 from ..schemas import HistoryEntryOut, HostOut, HostOverviewOut, HostRoleIn, IncidentOut, SnapshotOut, parse_code
 from .deps import SessionDep
-from .views import SNAPSHOT_LOAD, diff_out, hosts_overview, incidents_by_snapshot, most_severe, pipeline_out, snapshot_diff, snapshots_query
+from .views import SNAPSHOT_LOAD, diff_out, hosts_overview, incidents_by_snapshot, most_severe, pipeline_out, snapshots_query
 
 router = APIRouter()
 
@@ -54,11 +57,21 @@ def get_snapshot(code: str, session: SessionDep):
 def history(session: SessionDep, limit: Annotated[int, Query(ge=1, le=200)] = 20):
     """Storico con, per ogni snapshot, il confronto con lo storico e lo stato delle fasi della pipeline."""
     threshold = session.get(models.Settings, 1).notify_threshold
-    snapshots = list(session.exec(snapshots_query(limit)))
+    snapshots = list(session.exec(snapshots_query(limit)))  # dal più recente
     incidents = incidents_by_snapshot(session, [snapshot.id for snapshot in snapshots])
+    diffs = history_diffs(session, snapshots)
+    # Snapshot precedente di ciascuno: il successivo nella lista; per l'ultimo della lista lo si cerca nel database.
+    oldest = snapshots[-1] if snapshots else None
+    before_oldest = session.exec(
+        select(models.Snapshot.id)
+        .where(models.Snapshot.taken_at < oldest.taken_at)
+        .order_by(col(models.Snapshot.taken_at).desc())
+        .limit(1)
+    ).first() if oldest else None
     entries = []
-    for snapshot in snapshots:
-        diff, previous_id = snapshot_diff(session, snapshot)
+    for index, snapshot in enumerate(snapshots):
+        diff = diffs[snapshot.id]
+        previous_id = snapshots[index + 1].id if index + 1 < len(snapshots) else before_oldest
         mine = incidents.get(snapshot.id, [])
         completed = [incident for incident in mine if incident.stage == "completo"]
         worst = most_severe(completed)

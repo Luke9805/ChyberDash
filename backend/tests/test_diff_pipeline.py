@@ -44,9 +44,10 @@ def test_same_port_number_different_protocol_is_a_different_port():
 
 
 def test_host_going_offline():
+    # Le porte di un host irraggiungibile non sono verificate: si registra solo il cambio di stato.
     diff = diff_host(host(SSH, HTTP), host(status="offline"))
     assert diff.status_change == ("online", "offline")
-    assert diff.removed == [SSH, HTTP]
+    assert diff.removed == []
     assert diff.opened == []
 
 
