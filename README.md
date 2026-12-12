@@ -166,8 +166,16 @@ Prova **end-to-end** sullo stack avviato, con le misure dei requisiti (RNF-1, RN
 | `backend/app/parsers/nmap.py` | XML di Nmap → host e porte aperte (con CPE e TLS). Rifiuta file troncati o sospetti |
 | `backend/app/parsers/nikto.py` | XML di Nikto → rilievi (scarta i segnaposto difettosi di Nikto 2.1.6) |
 | `backend/app/snapshots.py` | Salva la scansione come snapshot; gli host noti assenti dall'XML diventano **offline** (Nmap non riporta gli host spenti) |
-| `backend/app/diff.py` | Confronto con l'ultima scansione di ogni host: porte aperte, chiuse, servizi cambiati |
+| `backend/app/diff.py` | Confronto con l'**ultimo stato noto** di ogni host: porte aperte, chiuse, servizi cambiati |
 | `backend/app/pipeline.py` | Regole RS-1.3/1.4: nessuna variazione → solo storico; porta web → Nikto; porta non web → CVE diretto |
+
+**Ultimo stato noto.** Ogni scansione si confronta con l'ultimo stato noto dell'host (`known_state` in
+`backend/app/snapshots.py`), non solo con la scansione precedente:
+- un dispositivo che va in standby (telefono, portatile) risulta spento, ma quando torna con gli stessi servizi
+  non apre un incident, perché le porte vengono dall'ultima volta in cui era acceso;
+- una scansione `rapida` (100 porte) non "chiude" le porte che non controlla. Nmap scrive le porte
+  controllate in `<scaninfo>` e il backend le salva nello snapshot (`scanned_ports`). Una porta chiusa
+  davvero viene rilevata dalla prima scansione che la controlla.
 
 Le fixture in `backend/tests/fixtures/` sono scansioni reali di un laboratorio Docker (istruzioni nel README della cartella).
 Nikto va lanciato sempre con `-ssl` o `-nossl`: senza, può scambiare una porta HTTP per HTTPS e dare falsi positivi.

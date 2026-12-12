@@ -3,7 +3,9 @@
 Note sul formato, verificate su scansioni reali (Nmap 7.95):
 - gli host spenti NON compaiono nell'XML: chi chiama deve dedurre gli host offline;
 - `<times srtt>` è in microsecondi;
-- `<runstats><finished exit="success">` manca se la scansione è stata interrotta.
+- `<runstats><finished exit="success">` manca se la scansione è stata interrotta;
+- `<scaninfo protocol="tcp" services="1,3-4,...">` elenca le porte controllate (100 con -F, 1000 di default):
+  serve al confronto, perché una porta non controllata non si può considerare chiusa.
 """
 
 from datetime import datetime, timezone
@@ -52,6 +54,11 @@ def parse_nmap_xml(source: str | bytes | Path) -> NmapScan:
         duration_s=float(finished.get("elapsed", "0") or 0),
         args=args,
         targets=_targets_from_args(args),
+        scanned={
+            info.get("protocol", "tcp"): info.get("services", "")
+            for info in root.findall("scaninfo")
+            if info.get("services")
+        },
         hosts=[host for element in root.findall("host") if (host := _parse_host(element)) is not None],
     )
 

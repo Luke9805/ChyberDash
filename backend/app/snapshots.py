@@ -13,7 +13,11 @@ from sqlmodel import Session, col, select
 
 from . import models
 from .diff import diff_scan
-from .domain import UNIDENTIFIED_SERVICES, HostInfo, NmapScan, PortInfo, SnapshotDiff
+from .domain import UNIDENTIFIED_SERVICES, Coverage, HostInfo, NmapScan, PortInfo, SnapshotDiff, coverage_from_specs
+
+# Scansioni di un host lette per volta, e al massimo, per ricostruirne l'ultimo stato noto.
+_STATE_BATCH = 50
+_STATE_MAX_SCANS = 2000
 
 
 def to_port_info(port: models.Port) -> PortInfo:
@@ -95,6 +99,85 @@ def comparable(session: Session, host: HostInfo, taken_at) -> HostInfo:
     return dataclasses.replace(host, ports=ports)
 
 
+def known_state(session: Session, ip: str, taken_at, wanted: Coverage = None) -> HostInfo | None:
+    """Ultimo stato noto di un host prima di `taken_at`: è il termine di confronto di una nuova scansione.
+
+    - Stato, nome e latenza vengono dall'ultima scansione dell'host.
+    - Le porte vengono dall'ultima scansione in cui l'host era **online**: un dispositivo che si spegne
+      (telefono o portatile in standby) e si riaccende con gli stessi servizi non sembra un host con porte nuove.
+    - Una porta che una scansione non ha controllato (es. 8443 in una "rapida", che ne controlla 100) resta
+      com'era nell'ultima scansione che l'aveva controllata, invece di sparire.
+    - Le porte aperte con il servizio non riconosciuto prendono l'ultima rilevazione riconosciuta (comparable).
+
+    `wanted` sono le porte controllate dalla scansione da confrontare: basta che lo stato sia esatto su
+    quelle, quindi la lettura dello storico si ferma appena sono tutte coperte (di solito alla prima
+    scansione online con lo stesso profilo). None = tutte le porte.
+    Restituisce None se l'host non era mai stato visto.
+    """
+    latest: models.HostScan | None = None
+    ports: dict[tuple[int, str], PortInfo] = {}
+    covered: dict[str, set[int]] = {}
+
+    def is_covered(key: tuple[int, str]) -> bool:
+        return key[0] in covered.get(key[1], ())
+
+    offset = 0
+    complete = False
+    while not complete and offset < _STATE_MAX_SCANS:
+        rows = session.exec(
+            select(models.HostScan, models.Snapshot)
+            .join(models.Snapshot)
+            .where(models.HostScan.ip == ip, models.Snapshot.taken_at < taken_at)
+            .order_by(col(models.Snapshot.taken_at).desc(), col(models.HostScan.id).desc())
+            .offset(offset)
+            .limit(_STATE_BATCH)
+        ).all()
+        for scan, snapshot in rows:
+            latest = latest or scan
+            if scan.status != "online":
+                continue
+            for port in scan.ports:
+                key = (port.port, port.protocol)
+                if key not in ports and not is_covered(key):
+                    ports[key] = to_port_info(port)
+            coverage = coverage_from_specs(snapshot.scanned_ports)
+            if coverage is None:  # copertura sconosciuta = tutte le porte: niente di più vecchio conta
+                complete = True
+                break
+            for protocol, numbers in coverage.items():
+                covered.setdefault(protocol, set()).update(numbers)
+            if wanted is not None and all(numbers <= covered.get(protocol, set()) for protocol, numbers in wanted.items()):
+                complete = True
+                break
+        if len(rows) < _STATE_BATCH:
+            break
+        offset += _STATE_BATCH
+
+    if latest is None:
+        return None
+    ordered = sorted(ports.values(), key=lambda port: (port.protocol, port.port))
+    state = HostInfo(ip=ip, status=latest.status, hostname=latest.hostname, latency_ms=latest.latency_ms, ports=ordered)
+    return comparable(session, state, taken_at)
+
+
+def compare_with_history(
+    session: Session, hosts: list[HostInfo], taken_at, *, coverage: Coverage = None, baseline: bool = False
+) -> SnapshotDiff:
+    """Confronta gli host di una scansione con l'ultimo stato noto di ciascuno (vedi known_state).
+
+    Lo usano sia l'import di una scansione sia le API dello storico, così la dashboard mostra
+    esattamente le variazioni che hanno deciso Nikto, CVE e LLM.
+    """
+    if baseline:
+        return diff_scan(hosts, {}, baseline=True)
+    previous = {}
+    for ip in dict.fromkeys(host.ip for host in hosts):
+        state = known_state(session, ip, taken_at, coverage)
+        if state is not None:
+            previous[ip] = state
+    return diff_scan(hosts, previous, coverage=coverage)
+
+
 def save_scan(
     session: Session,
     scan: NmapScan,
@@ -120,9 +203,7 @@ def save_scan(
             hosts.append(HostInfo(ip=known.ip, status="offline", hostname=known.hostname))
 
     baseline = session.exec(select(models.Snapshot.id).limit(1)).first() is None
-    latest = latest_scans_before(session, (host.ip for host in hosts), scan.started_at)
-    previous = {ip: comparable(session, to_host_info(row), scan.started_at) for ip, row in latest.items()}
-    diff = diff_scan(hosts, previous, baseline=baseline)
+    diff = compare_with_history(session, hosts, scan.started_at, coverage=scan.coverage, baseline=baseline)
 
     snapshot = models.Snapshot(
         taken_at=scan.started_at,
@@ -131,6 +212,7 @@ def save_scan(
         target=" ".join(scan.targets),
         duration_s=scan.duration_s,
         source_file=source_file,
+        scanned_ports=dict(scan.scanned) or None,
         has_changes=diff.has_changes,
         hosts=[
             models.HostScan(

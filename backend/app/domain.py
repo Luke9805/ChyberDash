@@ -4,6 +4,7 @@ I parser producono questi oggetti; il confronto tra snapshot e le regole della
 pipeline lavorano su di essi. Così la logica si testa senza database e senza XML.
 """
 
+from collections.abc import Mapping
 from dataclasses import dataclass, field
 from datetime import datetime
 from typing import Optional
@@ -18,6 +19,42 @@ def is_web_service(service: str, tunnel: Optional[str] = None) -> bool:
 
 
 UNIDENTIFIED_SERVICES = {"", "tcpwrapped", "unknown"}
+
+# Porte controllate da una scansione, per protocollo (dall'elemento <scaninfo> di Nmap): una "rapida" ne
+# controlla 100, una "servizi" 1000. None = copertura sconosciuta (snapshot salvati prima che venisse
+# registrata, XML senza <scaninfo>): si assume che la scansione abbia controllato tutte le porte.
+Coverage = Optional[dict[str, frozenset[int]]]
+
+
+def parse_port_ranges(spec: str) -> frozenset[int]:
+    """"1,3-4,80" → {1, 3, 4, 80}. Solleva ValueError se il formato non è quello di Nmap."""
+    ports: set[int] = set()
+    for part in spec.split(","):
+        part = part.strip()
+        if not part:
+            continue
+        first, _, last = part.partition("-")
+        start, end = int(first), int(last or first)
+        if not 0 <= start <= end <= 65535:
+            raise ValueError(f"intervallo di porte non valido: {part}")
+        ports.update(range(start, end + 1))
+    return frozenset(ports)
+
+
+def coverage_from_specs(specs: Optional[Mapping[str, str]]) -> Coverage:
+    """Copertura da {"tcp": "1,3-4,..."}; vuota o illeggibile = sconosciuta."""
+    if not specs:
+        return None
+    try:
+        return {protocol: parse_port_ranges(spec) for protocol, spec in specs.items()}
+    except (ValueError, AttributeError):
+        return None
+
+
+def covers(coverage: Coverage, key: tuple[int, str]) -> bool:
+    """La scansione ha controllato questa porta (numero, protocollo)?"""
+    port, protocol = key
+    return coverage is None or port in coverage.get(protocol, frozenset())
 
 
 @dataclass(frozen=True)
@@ -75,6 +112,12 @@ class NmapScan:
     args: str
     targets: list[str]
     hosts: list[HostInfo]
+    # Porte controllate, per protocollo, come le scrive Nmap: {"tcp": "1,3-4,6-7,..."}. Vuoto se manca <scaninfo>.
+    scanned: dict[str, str] = field(default_factory=dict)
+
+    @property
+    def coverage(self) -> Coverage:
+        return coverage_from_specs(self.scanned)
 
 
 @dataclass(frozen=True)

@@ -27,7 +27,7 @@ from sqlmodel import Session, col, select
 from . import models
 from .cve import versions
 from .scoring import explain_score
-from .snapshots import latest_scans_before
+from .snapshots import known_state
 
 log = logging.getLogger("cyberdash.llm")
 
@@ -135,8 +135,9 @@ def build_package(session: Session, incident: models.Incident) -> dict:
     host_scan = session.exec(
         select(models.HostScan).where(models.HostScan.snapshot_id == incident.snapshot_id, models.HostScan.ip == incident.host)
     ).first()
-    previous = latest_scans_before(session, [incident.host], snapshot.taken_at).get(incident.host) if snapshot else None
-    before = {(port.port, port.protocol): port for port in previous.ports} if previous else {}
+    # Stesso termine di confronto usato dalla pipeline: l'ultimo stato noto dell'host.
+    previous = known_state(session, incident.host, snapshot.taken_at) if snapshot else None
+    before = {port.key: port for port in previous.ports} if previous else {}
 
     services = []
     for port in host_scan.ports if host_scan else []:

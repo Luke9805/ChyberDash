@@ -76,6 +76,17 @@ backend quindi non considera variazione una rilevazione priva di identificazione
 nel confronto usa l'ultima rilevazione riconosciuta della porta. Un aggiornamento reale (ad esempio da
 nginx 1.19.10 a 1.21.0) e la prima identificazione di un servizio restano variazioni.
 
+Le prove su una rete reale hanno mostrato altri due casi che il laboratorio non poteva
+riprodurre. Il primo riguarda i dispositivi che entrano in standby, come telefoni e portatili: non rispondono a
+una scansione, vengono registrati come spenti e, quando tornano, tutte le loro porte sembravano nuove. Il secondo
+riguarda i profili di scansione. Una scansione rapida controlla solo le 100 porte più comuni, quindi una porta
+aperta fuori da quell'elenco risultava chiusa, e la scansione completa successiva la segnalava di nuovo come
+aperta. In entrambi i casi l'effetto era un incident falso, con Nikto, LLM ed email avviati senza motivo. Il
+confronto ora avviene con l'\emph{ultimo stato noto} dell'host. Le porte vengono dall'ultima scansione in cui
+l'host era acceso. Una porta che una scansione non ha controllato resta com'era nell'ultima scansione che l'ha
+controllata: l'elenco delle porte controllate è scritto da Nmap nel suo output e viene salvato con lo snapshot.
+Lo storico continua a registrare lo spegnimento e la riaccensione dell'host, ma senza aprire incident.
+
 \subsection{Correlazione con un database CVE locale}
 La specifica iniziale prevedeva di interrogare API pubbliche per le vulnerabilità (Sezione~3.5). In fase di
 implementazione abbiamo scelto un database locale per rispettare alla lettera RNF-4: interrogare un servizio

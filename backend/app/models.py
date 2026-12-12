@@ -43,6 +43,9 @@ class Snapshot(SQLModel, table=True):
     target: str
     duration_s: float = 0.0
     source_file: Optional[str] = None  # XML di Nmap da cui è stato ricavato
+    # Porte controllate per protocollo, come le scrive Nmap: {"tcp": "1,3-4,..."}. None = sconosciute
+    # (snapshot precedenti a questo campo): il confronto le tratta come "tutte le porte".
+    scanned_ports: Optional[dict] = Field(default=None, sa_column=Column(JSON, nullable=True))
     # Esito del confronto con lo snapshot precedente: None finché non è stato calcolato.
     has_changes: Optional[bool] = None
 

@@ -20,6 +20,12 @@ Il profilo periodico controlla le 1\,000 porte più comuni secondo Nmap. Un serv
 compromesso tra completezza e impatto sulla rete, coerente con l'obiettivo di non degradare le prestazioni
 dei sistemi analizzati.
 
+\paragraph{Dispositivi intermittenti.}
+Nelle reti domestiche molti dispositivi (telefoni, tablet, PC portatili) entrano in standby e non rispondono
+a tutte le scansioni. Il confronto con l'ultimo stato noto evita che la loro riaccensione generi incident, ma
+un servizio aperto e chiuso mentre il dispositivo era irraggiungibile non viene osservato. Una scansione
+eseguita ogni 30 minuti fornisce quindi una sequenza di fotografie della rete, non un monitoraggio continuo.
+
 \paragraph{Precisione della correlazione CVE.}
 La correlazione dipende dalla versione rilevata da Nmap e dal CPE associato. Senza versione il servizio non
 viene correlato, e quando Nmap fornisce un intervallo (ad esempio ``PostgreSQL 12.14--12.18'') il risultato è

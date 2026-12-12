@@ -1,5 +1,8 @@
 # Framework web su cui si basa il backend
 fastapi==0.115.0
+# Validazione dei dati usata da FastAPI e SQLModel. Versione fissata: le 2.12+ non sono supportate da
+# FastAPI 0.115 (avvisi UnsupportedFieldAttributeWarning nei log e rischio di errori veri).
+pydantic==2.11.10
 # Server ASGI per FastAPI
 uvicorn==0.30.6
 # Client HTTP usato per chiamare Ollama

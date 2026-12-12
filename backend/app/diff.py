@@ -5,7 +5,7 @@ Versione Python di ui/cyberdash/lib/diff.ts: ora il calcolo ufficiale lo fa il b
 
 from collections.abc import Iterable, Mapping
 
-from .domain import HostDiff, HostInfo, PortChange, PortInfo, SnapshotDiff
+from .domain import Coverage, HostDiff, HostInfo, PortChange, PortInfo, SnapshotDiff, covers
 
 
 def _inconclusive(before: PortInfo, after: PortInfo) -> bool:
@@ -18,17 +18,23 @@ def _inconclusive(before: PortInfo, after: PortInfo) -> bool:
     return before.state == after.state == "open" and not after.identified
 
 
-def diff_host(previous: HostInfo | None, current: HostInfo) -> HostDiff | None:
-    """Confronta la scansione attuale di un host con la sua scansione precedente.
+def diff_host(previous: HostInfo | None, current: HostInfo, coverage: Coverage = None) -> HostDiff | None:
+    """Confronta la scansione attuale di un host con il suo ultimo stato noto.
 
     `previous` è None se l'host non era mai stato visto: tutte le sue porte sono nuove.
+    `coverage` sono le porte controllate dalla scansione attuale (None = tutte): una porta che non
+    compare ma che la scansione non ha controllato (es. 8443 in una "rapida") non è chiusa, è solo
+    non verificata. Se l'host è offline le sue porte risultano tutte chiuse.
     Restituisce None se non è cambiato nulla.
     """
     before = {port.key: port for port in (previous.ports if previous else [])}
     after = {port.key: port for port in current.ports}
+    checked = None if current.status == "offline" else coverage
+    # Host già spento e ancora spento: le sue porte sono state contate come chiuse quando si è spento.
+    still_offline = previous is not None and previous.status == current.status == "offline"
 
     added = [port for key, port in after.items() if key not in before]
-    removed = [port for key, port in before.items() if key not in after]
+    removed = [] if still_offline else [port for key, port in before.items() if key not in after and covers(checked, key)]
     changed = [
         PortChange(before[key], port)
         for key, port in after.items()
@@ -45,15 +51,18 @@ def diff_host(previous: HostInfo | None, current: HostInfo) -> HostDiff | None:
     return HostDiff(ip=current.ip, added=added, removed=removed, changed=changed, status_change=status_change, new_host=new_host)
 
 
-def diff_scan(current: Iterable[HostInfo], previous: Mapping[str, HostInfo], *, baseline: bool = False) -> SnapshotDiff:
+def diff_scan(
+    current: Iterable[HostInfo], previous: Mapping[str, HostInfo], *, baseline: bool = False, coverage: Coverage = None
+) -> SnapshotDiff:
     """Confronta gli host di una nuova scansione con l'ultima scansione nota di ciascuno.
 
     - `previous` contiene, per IP, l'ultima scansione conosciuta di quell'host (anche da
       snapshot diversi: così una scansione manuale di un solo host si confronta correttamente).
     - `baseline=True` per il primo snapshot in assoluto: non c'è nulla con cui confrontarlo,
       quindi nessuna variazione e nessuna analisi approfondita.
+    - `coverage`: porte controllate dalla scansione (vedi diff_host).
     """
     if baseline:
         return SnapshotDiff(hosts=[], baseline=True)
-    hosts = [diff for host in current if (diff := diff_host(previous.get(host.ip), host)) is not None]
+    hosts = [diff for host in current if (diff := diff_host(previous.get(host.ip), host, coverage)) is not None]
     return SnapshotDiff(hosts=hosts)

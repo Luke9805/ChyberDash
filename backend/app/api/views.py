@@ -12,8 +12,7 @@ from sqlalchemy.orm import selectinload
 from sqlmodel import Session, col, select
 
 from .. import models
-from ..diff import diff_scan
-from ..domain import SnapshotDiff
+from ..domain import SnapshotDiff, coverage_from_specs
 from ..llm import FALLBACK_MODEL
 from ..models import utcnow
 from ..schemas import (
@@ -29,7 +28,7 @@ from ..schemas import (
     snapshot_code,
 )
 from ..severity import exceeds_threshold, severity_rank
-from ..snapshots import latest_scans_before, to_host_info
+from ..snapshots import compare_with_history, latest_scans_before, to_host_info
 
 SNAPSHOT_LOAD = selectinload(models.Snapshot.hosts).selectinload(models.HostScan.ports)
 INCIDENT_LOAD = (
@@ -54,14 +53,15 @@ def snapshots_query(limit: int):
 def snapshot_diff(session: Session, snapshot: models.Snapshot) -> tuple[SnapshotDiff, int | None]:
     """Ricalcola il confronto di uno snapshot con lo storico, come al momento dell'import."""
     hosts = [to_host_info(scan) for scan in snapshot.hosts]
-    previous = {ip: to_host_info(row) for ip, row in latest_scans_before(session, (h.ip for h in hosts), snapshot.taken_at).items()}
     previous_id = session.exec(
         select(models.Snapshot.id)
         .where(models.Snapshot.taken_at < snapshot.taken_at)
         .order_by(col(models.Snapshot.taken_at).desc())
         .limit(1)
     ).first()
-    return diff_scan(hosts, previous, baseline=previous_id is None), previous_id
+    coverage = coverage_from_specs(snapshot.scanned_ports)
+    diff = compare_with_history(session, hosts, snapshot.taken_at, coverage=coverage, baseline=previous_id is None)
+    return diff, previous_id
 
 
 def diff_out(diff: SnapshotDiff, from_id: int | None, to_id: int) -> SnapshotDiffOut:
