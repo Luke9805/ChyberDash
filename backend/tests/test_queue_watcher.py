@@ -225,6 +225,18 @@ def test_failed_nikto_job_lets_the_incident_continue(engine, data, watcher):
     assert not watcher.run_once()  # già registrato: non si ripete
 
 
+def test_nikto_job_stopped_by_the_user_lets_the_incident_continue(engine, data, watcher):
+    run = open_web_incident(engine, data, watcher)
+    assert jobqueue.request_stop(run.name, data) == "interrotta"
+
+    assert watcher.run_once().nikto_failed == [run.name]
+    with Session(engine) as session:
+        incident = session.get(models.Incident, run.incident_id)
+        assert incident.stage == "llm" and not incident.nikto_run
+        assert incident.nikto_runs[0].error == "scansione Nikto interrotta dall'utente"
+    assert not watcher.run_once()
+
+
 def test_nikto_timeout(engine, data, watcher):
     run = open_web_incident(engine, data, watcher)
     with Session(engine) as session:

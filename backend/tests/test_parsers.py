@@ -38,6 +38,18 @@ def test_nmap_omits_hosts_that_are_down():
     assert [port.port for port in scan.hosts[0].ports] == [80, 8080]
 
 
+def test_nmap_progress_tags_do_not_change_the_result():
+    """scan-loop.sh usa --stats-every=2s: l'XML contiene anche i <taskprogress>."""
+    text = (FIXTURES / "nmap-baseline.xml").read_text()
+    with_progress = text.replace(" -oX ", " -&#45;stats-every=2s -oX ").replace(
+        "<host ", '<taskprogress task="SYN Stealth Scan" time="1" percent="50.00" remaining="1" etc="2"/>\n<host ', 1
+    )
+    assert "stats-every=2s" in with_progress and "<taskprogress" in with_progress
+    scan = parse_nmap_xml(with_progress.encode())
+    assert scan.targets == ["172.30.99.10", "172.30.99.11"]
+    assert scan.hosts == parse_nmap_xml(FIXTURES / "nmap-baseline.xml").hosts
+
+
 def test_nmap_truncated_file_is_incomplete():
     data = (FIXTURES / "nmap-baseline.xml").read_bytes()
     with pytest.raises(IncompleteScanError):

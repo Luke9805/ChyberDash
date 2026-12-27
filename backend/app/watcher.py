@@ -264,17 +264,18 @@ class QueueWatcher:
         self._move(path, "archive", "nikto")
 
     def _collect_failed_nikto(self, report: TickReport) -> None:
-        """Job che lo scanner ha rifiutato o non è riuscito a completare."""
-        failed_dir = self.data / "jobs" / "nikto" / "failed"
-        names = [path.stem for path in failed_dir.glob("nikto-*.json")] if failed_dir.is_dir() else []
-        if not names:
+        """Job che lo scanner ha rifiutato o non è riuscito a completare, oppure bloccati dalla dashboard."""
+        jobs = self.data / "jobs" / "nikto"
+        errors = {path.stem: "scansione Nikto fallita (vedi status/nikto-last-error.log)" for path in jobs.glob("failed/nikto-*.json")}
+        errors |= {path.stem: "scansione Nikto interrotta dall'utente" for path in jobs.glob("cancelled/nikto-*.json")}
+        if not errors:
             return
         with Session(self.engine) as session:
             runs = session.exec(
-                select(models.NiktoRun).where(col(models.NiktoRun.name).in_(names), models.NiktoRun.state == "in coda")
+                select(models.NiktoRun).where(col(models.NiktoRun.name).in_(list(errors)), models.NiktoRun.state == "in coda")
             ).all()
             for run in runs:
-                run.state, run.error, run.finished_at = "fallito", "scansione Nikto fallita (vedi status/nikto-last-error.log)", utcnow()
+                run.state, run.error, run.finished_at = "fallito", errors[run.name], utcnow()
                 report.nikto_failed.append(run.name)
             session.commit()
 

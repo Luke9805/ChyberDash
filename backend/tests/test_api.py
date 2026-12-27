@@ -345,5 +345,5 @@ def test_engine_with_empty_cve_database(client, engine):
 def test_openapi_lists_dashboard_endpoints(client):
     paths = client.get("/openapi.json").json()["paths"]
     for path in ("/settings", "/hosts", "/hosts/{ip}", "/snapshots", "/snapshots/{code}", "/history",
-                 "/incidents", "/incidents/{code}", "/scans", "/scans/{job_id}", "/scans/files", "/engine", "/notifications/test"):
+                 "/incidents", "/incidents/{code}", "/scans", "/scans/{job_id}", "/scans/{scan_id}/stop", "/scans/files", "/engine", "/notifications/test"):
         assert path in paths, path

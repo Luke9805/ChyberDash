@@ -47,8 +47,10 @@ FILE_AREAS = (
     ("scans", "nikto"),  # XML di Nikto lanciati a mano; quelli della pipeline vengono archiviati subito
     ("jobs", "nmap", "done"),
     ("jobs", "nmap", "failed"),
+    ("jobs", "nmap", "cancelled"),
     ("jobs", "nikto", "done"),
     ("jobs", "nikto", "failed"),
+    ("jobs", "nikto", "cancelled"),
 )
 
 

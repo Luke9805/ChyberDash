@@ -128,6 +128,8 @@ def test_old_files_are_removed_but_pending_ones_stay(engine, tmp_path):
         touch(tmp_path / "scans" / "nikto" / "manuale.xml", days_ago=91),
         touch(tmp_path / "jobs" / "nmap" / "done" / "m1-abc.json", days_ago=91),
         touch(tmp_path / "jobs" / "nikto" / "failed" / "nikto-bbbbbbbbbbbb.json", days_ago=91),
+        touch(tmp_path / "jobs" / "nmap" / "cancelled" / "m2-abc.json", days_ago=91),
+        touch(tmp_path / "jobs" / "nikto" / "cancelled" / "nikto-cccccccccccc.json", days_ago=91),
     ]
     kept = [
         touch(tmp_path / "scans" / "archive" / "nmap" / "periodica-servizi-2.xml", days_ago=10),

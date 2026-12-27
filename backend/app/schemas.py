@@ -283,5 +283,27 @@ class ScanJobOut(ApiModel):
     id: str
     target: str
     profile: ScanProfile
-    status: Literal["in coda", "in corso", "completata", "fallita"]
+    status: Literal["in coda", "in corso", "completata", "fallita", "interrotta"]
     snapshot_id: Optional[str] = None  # disponibile quando la scansione è stata importata
+
+
+# ───────────── Scansioni in corso ─────────────
+
+class ActiveScanOut(ApiModel):
+    """Scansione in corso o in coda, di qualunque tipo."""
+
+    id: str
+    scanner: Literal["nmap", "nikto"]
+    kind: Literal["periodica", "manuale", "nikto"]
+    target: str
+    profile: Optional[ScanProfile] = None  # None per Nikto
+    status: Literal["in coda", "in corso"]
+    progress: Optional[int] = Field(default=None, ge=0, le=100)  # stima; None finché lo scanner non ne fornisce una
+    phase: Optional[str] = None
+    started_at: Optional[UtcDatetime] = None
+    stopping: bool = False  # blocco richiesto ma non ancora eseguito
+
+
+class ScanStopOut(ApiModel):
+    id: str
+    status: Literal["in corso", "interrotta"]  # in corso: lo scanner la sta fermando

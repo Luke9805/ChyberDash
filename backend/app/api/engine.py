@@ -4,7 +4,6 @@ Il backend non ha accesso al socket Docker (scelta di sicurezza): lo stato degli
 si ricava dagli heartbeat che scrivono in /data/status, quello di Ollama interrogandolo.
 """
 
-import json
 import time
 from pathlib import Path
 
@@ -14,6 +13,7 @@ from sqlalchemy import select as sa_select
 from sqlmodel import col, select
 
 from .. import models
+from ..jobqueue import SCAN_MAX_AGE_S, read_heartbeat
 from ..cve.db import cve_count, feed
 from ..schemas import EngineStatusOut
 from ..notify import configuration_problem
@@ -22,14 +22,6 @@ from .deps import CveEngineDep, DataDirDep, MailerDep, OllamaProbeDep, SessionDe
 router = APIRouter(tags=["stato"])
 
 HEARTBEAT_MAX_AGE_S = 120  # gli scanner aggiornano l'heartbeat ogni pochi secondi quando sono in attesa
-SCAN_MAX_AGE_S = 3 * 3600  # durante una scansione l'heartbeat non si aggiorna: oltre questo tempo è sospetto
-
-
-def _heartbeat(data_dir: Path, name: str) -> dict | None:
-    try:
-        return json.loads((data_dir / "status" / f"{name}.json").read_text(encoding="utf-8"))
-    except (OSError, ValueError):
-        return None
 
 
 def _queued(data_dir: Path, name: str) -> int:
@@ -38,7 +30,7 @@ def _queued(data_dir: Path, name: str) -> int:
 
 def scanner_status(data_dir: Path, name: str, now: float, *, idle_detail: str) -> EngineStatusOut:
     container = f"scanner-{name}"
-    beat = _heartbeat(data_dir, name)
+    beat = read_heartbeat(name, data_dir)
     if beat is None:
         return EngineStatusOut(container=container, status="arrestato", detail="Nessun segnale: container non avviato")
     age = now - float(beat.get("updated", 0))
@@ -93,7 +85,7 @@ def engine_status(session: SessionDep, data_dir: DataDirDep, cve_engine: CveEngi
     if nmap.status == "in attesa" and not settings.target_subnets:
         nmap.detail = "Nessuna sottorete autorizzata"
     elif nmap.status == "in attesa" and nmap.detail == "In attesa":
-        next_run = float((_heartbeat(data_dir, "nmap") or {}).get("next_run", 0))
+        next_run = float((read_heartbeat("nmap", data_dir) or {}).get("next_run", 0))
         if next_run > now:
             nmap.detail = f"Prossima scansione tra {max(1, round((next_run - now) / 60))} min"
     nikto = scanner_status(data_dir, "nikto", now, idle_detail="Avviato solo su variazioni web")

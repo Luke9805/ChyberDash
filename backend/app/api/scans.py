@@ -2,17 +2,45 @@
 
 import json
 import re
+from datetime import datetime, timezone
 
 from fastapi import APIRouter, HTTPException
 from sqlmodel import col, select
 
 from .. import jobqueue, models
-from ..schemas import ScanJobOut, ScanRequestIn, snapshot_code
+from ..schemas import ActiveScanOut, ScanJobOut, ScanRequestIn, ScanStopOut, snapshot_code
 from .deps import DataDirDep, SessionDep
 
 router = APIRouter(tags=["scansioni"])
 
 JOB_ID = re.compile(r"^m\d+-[0-9a-f]{6}$")  # formato di jobqueue.enqueue_nmap()
+
+
+@router.get("/scans", response_model=list[ActiveScanOut], response_model_by_alias=True)
+def list_active_scans(data_dir: DataDirDep):
+    """Scansioni in corso e in coda (periodiche, manuali e Nikto) con l'avanzamento stimato."""
+    return [
+        ActiveScanOut(
+            id=scan.id, scanner=scan.scanner, kind=scan.kind, target=scan.target, profile=scan.profile, status=scan.status,
+            progress=scan.progress.percent, phase=scan.progress.phase, stopping=scan.stopping,
+            started_at=datetime.fromtimestamp(scan.started_at, timezone.utc) if scan.started_at is not None else None,
+        )
+        for scan in jobqueue.active_scans(data_dir)
+    ]
+
+
+@router.post("/scans/{scan_id}/stop", status_code=202, response_model=ScanStopOut, response_model_by_alias=True)
+def stop_scan(scan_id: str, data_dir: DataDirDep):
+    """Blocca una scansione in corso (lo scanner la ferma entro un paio di secondi) o la toglie dalla coda.
+
+    I risultati parziali vengono scartati: nessuno snapshot. Un incident in attesa di Nikto prosegue senza.
+    """
+    try:
+        return ScanStopOut(id=scan_id, status=jobqueue.request_stop(scan_id, data_dir))
+    except jobqueue.UnknownScan as error:
+        raise HTTPException(404, "Scansione non trovata") from error
+    except jobqueue.ScanFinished as error:
+        raise HTTPException(409, "La scansione è già terminata.") from error
 
 
 @router.get("/scans/files")
@@ -67,6 +95,7 @@ def job_status(session, data_dir, job_id: str) -> ScanJobOut:
         (base / f"{job_id}.running", "in corso"),
         (base / "done" / f"{job_id}.json", "completata"),
         (base / "failed" / f"{job_id}.json", "fallita"),
+        (base / "cancelled" / f"{job_id}.json", "interrotta"),
     ]
     # Due giri: lo scanner può spostare il file proprio mentre lo si cerca.
     for _ in range(2):
