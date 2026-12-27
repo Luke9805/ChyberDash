@@ -203,7 +203,7 @@ def manual_scan(api: Api, target: str, timeout: float = 900) -> dict:
 
     def done():
         current = api("GET", f"/scans/{job['id']}")
-        return current if current["status"] in ("completata", "fallita") else None
+        return current if current["status"] in ("completata", "fallita", "interrotta") else None
 
     result = wait(f"scansione {job['id']}", done, timeout)
     if result["status"] != "completata":
@@ -312,6 +312,7 @@ def run_scenario(api: Api, settings: dict, args) -> None:
     check_isolation()
     if not args.skip_crash:
         check_restarts(api)
+    check_stop_scan(api)
     check_retention(api)
 
 
@@ -432,8 +433,29 @@ def _reachable(url: str = f"{API}/health") -> bool:
         return False
 
 
+def check_stop_scan(api: Api) -> None:
+    step("8. Scansione in corso: avanzamento e blocco")
+    before = api("GET", "/snapshots?limit=1")[0]["id"]
+    # Tutte le porte dell'intera sottorete: dura abbastanza da poterla bloccare a metà.
+    job = api("POST", "/scans", {"target": SUBNET, "profile": "completa"})
+
+    def active():
+        return next((scan for scan in api("GET", "/scans") if scan["id"] == job["id"]), None)
+
+    percent = wait("avanzamento della scansione", lambda: (active() or {}).get("progress"), 300, 0.5)
+    check("RS-3.2", "avanzamento della scansione in corso", 0 < percent < 100, f"{percent}%")
+    started = time.monotonic()
+    api("POST", f"/scans/{job['id']}/stop")
+    status = wait("scansione bloccata", lambda: (s := api("GET", f"/scans/{job['id']}")["status"]) != "in corso" and s, 30, 0.2)
+    seconds = time.monotonic() - started
+    time.sleep(6)  # un giro del watcher: un eventuale XML parziale verrebbe importato ora
+    after = api("GET", "/snapshots?limit=1")[0]["id"]
+    check("RS-3.2", "scansione bloccata senza salvare snapshot", status == "interrotta" and after == before and active() is None,
+          f"{status} in {seconds:.1f} s")
+
+
 def check_retention(api: Api) -> None:
-    step("8. RNF-10: conservazione dei dati")
+    step("9. RNF-10: conservazione dei dati")
     days = api("GET", "/settings")["retentionDays"]
     status, text = http("PUT", f"{API}/settings", api("GET", "/settings") | {"retentionDays": 120}, token=api.token)
     check("RNF-10", "conservazione massima 90 giorni (120 rifiutato)", days <= 90 and status == 422, f"impostato: {days} giorni")

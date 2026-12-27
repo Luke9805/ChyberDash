@@ -193,12 +193,13 @@ Il volume `./data` è l'unico canale tra i container: nessun container ha access
 data/config/scan.json        backend → scanner-nmap   sottoreti autorizzate, intervallo, profilo
 data/jobs/nmap/<id>.json     backend → scanner-nmap   scansioni manuali (dalla dashboard)
 data/jobs/nikto/<id>.json    backend → scanner-nikto  servizi web nuovi o modificati (RS-1.4)
-data/jobs/*/done|failed/     job eseguiti / rifiutati o falliti
+data/jobs/*/<id>.cancel      backend → scanner        richiesta di bloccare la scansione in corso
+data/jobs/*/done|failed|cancelled/   job eseguiti / rifiutati o falliti / bloccati dalla dashboard
 data/scans/incoming/         XML di Nmap da importare
 data/scans/nikto/            XML di Nikto da importare
 data/scans/archive/          XML già importati nel database
 data/scans/failed/           XML illeggibili o rimasti incompleti
-data/status/*.json           heartbeat degli scanner (stato e ultimo aggiornamento)
+data/status/*.json           heartbeat degli scanner (stato, ultimo aggiornamento, scansione attiva)
 ```
 
 Il giro completo, verificato sul laboratorio:
@@ -211,6 +212,18 @@ Il giro completo, verificato sul laboratorio:
 
 Ogni file viene scritto con un nome temporaneo e poi rinominato, quindi nessuno legge file a metà.
 Se Nikto fallisce o non risponde entro `NIKTO_TIMEOUT_S`, l'incident prosegue senza i suoi rilievi.
+
+**Avanzamento e blocco.** Panoramica e Scansioni mostrano le scansioni in corso e in coda (periodiche, manuali e
+Nikto), ognuna con una barra di avanzamento e un pulsante **Blocca** (o **Annulla**, se è in coda).
+- La percentuale è una **stima** (`backend/app/progress.py`). Nmap dà l'avanzamento della singola fase, che qui
+  diventa una fascia della barra: host 0-5%, porte 5-55%, servizi 55-90%, script 90-99%. Su reti più grandi di una /24
+  Nmap lavora a gruppi e la barra può restare ferma a lungo su un valore alto. Nmap scrive l'avanzamento solo se ha
+  un terminale, quindi `scan-loop.sh` lo avvia con `script`.
+- Il blocco ferma solo la scansione scelta, in circa 3 secondi. I risultati parziali si scartano: importarli farebbe
+  risultare spenti gli host non ancora controllati.
+- Dopo il blocco di una **periodica** la successiva parte all'orario previsto. Se si blocca **Nikto**, l'incident
+  prosegue senza i suoi rilievi.
+- Le scansioni lanciate a mano con `docker compose run` non compaiono nell'elenco.
 
 **Sicurezza.** Dai file arrivano solo bersagli e nomi di profilo, mai opzioni: gli scanner hanno le opzioni fisse
 (`rapida` = `-sV -F`, `servizi` = `-sV`, `completa` = `-sV -p-`) e rifiutano bersagli che iniziano con `-` o contengono
@@ -241,7 +254,9 @@ il JSON ha gli stessi campi (camelCase) di `ui/cyberdash/lib/types.ts`, verifica
 | `GET /incidents`, `GET /incidents/INC-0001` | `getIncidents()` | Solo incident completi; filtri `status`, `host`; `pending=true` include quelli in analisi |
 | `PATCH /incidents/INC-0001` | `updateIncidentStatus()` | `{"status": "in analisi"}` |
 | `POST /scans` | `runManualScan()` | `{"target": "192.168.1.20", "profile": "rapida"}` → 202 con l'id del job; IP, CIDR o hostname già noto, solo dentro le sottoreti autorizzate |
-| `GET /scans/{id}` | `getScanJob()` | `in coda` → `in corso` → `completata` (con `snapshotId`) o `fallita` |
+| `GET /scans` | `getActiveScans()` | Scansioni in corso e in coda di ogni tipo, con `progress` (stima, `null` se non ancora nota) e `phase` |
+| `GET /scans/{id}` | `getScanJob()` | `in coda` → `in corso` → `completata` (con `snapshotId`), `fallita` o `interrotta` |
+| `POST /scans/{id}/stop` | `stopScan()` | 202: `interrotta` se era in coda, `in corso` mentre lo scanner la ferma. 404 se sconosciuta, 409 se già terminata |
 | `GET /engine` | `getEngineStatus()` | Stato da heartbeat degli scanner, da Ollama e dalle notifiche: il backend non accede al socket Docker |
 | `POST /notifications/test` | `sendTestEmail()` | `{"target": "a@x.it"}` (vuoto = destinatario salvato): invia subito un'email di prova. 422 configurazione incompleta, 502 errore SMTP |
 
@@ -479,6 +494,7 @@ docker compose down -v     # ATTENZIONE: cancella anche i volumi, modelli compre
 | Login: "Il backend non risponde" | Backend spento o `CYBERDASH_API_URL` sbagliato nella dashboard |
 | Backend non parte: `AUTH_SECRET deve avere almeno 32 caratteri` | Generarne una con `openssl rand -base64 48` o lasciarla vuota |
 | Dashboard: "Dati non disponibili" | Backend spento o `CYBERDASH_API_URL` sbagliato: `docker compose ps`, poi **Riprova** |
+| Barra delle scansioni sempre senza percentuale | Immagini degli scanner precedenti a questa funzione: `docker compose up -d --build scanner-nmap scanner-nikto` |
 | Scansione manuale ferma su "in coda" | `scanner-nmap` non è in esecuzione o sta facendo una scansione lunga: `docker compose logs scanner-nmap` |
 | Le API rispondono `401 Accesso richiesto` | Manca l'header `Authorization: Bearer <token>` (vedi il passo 3) |
 | `401 Sessione scaduta` / `non più valida` | Token scaduto o password cambiata: rifare il login |

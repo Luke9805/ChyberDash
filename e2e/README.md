@@ -15,6 +15,7 @@ senza installare nulla.
    - tempo delle pagine della dashboard (RNF-2);
    - isolamento delle reti (RNF-4, RNF-5);
    - crash e riavvio di ogni container, con conservazione dello storico e ripresa di una scansione interrotta (RNF-6);
+   - avanzamento e blocco di una scansione in corso, senza snapshot parziali;
    - conservazione dei dati (RNF-10).
 
 Alla fine lo script ripristina le impostazioni di prima e spegne i servizi di prova. Il risultato è una riga
