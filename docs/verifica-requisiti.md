@@ -9,6 +9,20 @@ Prove eseguite l'11/12/2026 sullo stack completo in Docker Compose (v5.8.1), dal
 Risultati grezzi: [risultati-e2e-2026-12-11.json](risultati-e2e-2026-12-11.json). Per ripetere le prove:
 [e2e/README.md](../e2e/README.md).
 
+## Aggiornamento del 27/12/2026
+Prova ripetuta dal commit `92f613a`, dopo l'aggiunta della barra di progresso e del blocco delle scansioni: stessa
+macchina, stesso modello `qwen3:0.6b`, dati puliti. **35/35 controlli in 250 s**, risultati grezzi in
+[risultati-e2e-2026-12-27.json](risultati-e2e-2026-12-27.json). Le sezioni seguenti riportano le misure dell'11/12.
+
+| Misura | Risultato del 27/12 |
+|---|---|
+| Barra di progresso (RS-3.2, controllo nuovo) | avanzamento disponibile durante la scansione |
+| Blocco di una scansione (RS-3.2, controllo nuovo) | interrotta in 2,6 s, nessuno snapshot parziale |
+| RNF-1, `qwen3:0.6b` | 17,3 s e 26,8 s (limite 60 s) |
+| RNF-2, risposta del server | vista principale: mediana 79 ms, p95 113 ms; altre pagine: p95 ≤ 111 ms (limite 2 s) |
+| RNF-6 | processi di nuovo attivi in 0,1-0,8 s; backend e dashboard utilizzabili dopo 1,7 s e 1,1 s |
+| Test del backend | 255 superati |
+
 ## Come si è verificato
 | Livello | Strumento | Esito |
 |---|---|---|
