@@ -435,7 +435,7 @@ def _reachable(url: str = f"{API}/health") -> bool:
 
 def check_stop_scan(api: Api) -> None:
     step("8. Scansione in corso: avanzamento e blocco")
-    before = api("GET", "/snapshots?limit=1")[0]["id"]
+    before = {snapshot["id"] for snapshot in api("GET", "/snapshots?limit=100")}
     # Tutte le porte dell'intera sottorete: dura abbastanza da poterla bloccare a metà.
     job = api("POST", "/scans", {"target": SUBNET, "profile": "completa"})
 
@@ -449,8 +449,9 @@ def check_stop_scan(api: Api) -> None:
     status = wait("scansione bloccata", lambda: (s := api("GET", f"/scans/{job['id']}")["status"]) != "in corso" and s, 30, 0.2)
     seconds = time.monotonic() - started
     time.sleep(6)  # un giro del watcher: un eventuale XML parziale verrebbe importato ora
-    after = api("GET", "/snapshots?limit=1")[0]["id"]
-    check("RS-3.2", "scansione bloccata senza salvare snapshot", status == "interrotta" and after == before and active() is None,
+    # Intanto può essere finita una periodica (qui servizi): conta solo il profilo della scansione bloccata.
+    partial = [snapshot["id"] for snapshot in api("GET", "/snapshots?limit=100") if snapshot["id"] not in before and snapshot["profile"] == "completa"]
+    check("RS-3.2", "scansione bloccata senza salvare snapshot", status == "interrotta" and not partial and active() is None,
           f"{status} in {seconds:.1f} s")
 
 
