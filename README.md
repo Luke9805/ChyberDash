@@ -216,7 +216,7 @@ Se Nikto fallisce o non risponde entro `NIKTO_TIMEOUT_S`, l'incident prosegue se
 **Avanzamento e blocco.** Panoramica e Scansioni mostrano le scansioni in corso e in coda (periodiche, manuali e
 Nikto), ognuna con una barra di avanzamento e un pulsante **Blocca** (o **Annulla**, se è in coda).
 - La percentuale è una **stima** (`backend/app/progress.py`). Nmap dà l'avanzamento della singola fase, che qui
-  diventa una fascia della barra: host 0-5%, porte 5-55%, servizi 55-90%, script 90-99%. Su reti più grandi di una /24
+  diventa una fascia della barra: host 0-20%, porte 20-55%, servizi 55-97%, script 97-99%. Su reti più grandi di una /24
   Nmap lavora a gruppi e la barra può restare ferma a lungo su un valore alto. Nmap scrive l'avanzamento solo se ha
   un terminale, quindi `scan-loop.sh` lo avvia con `script`.
 - Il blocco ferma solo la scansione scelta, in circa 3 secondi. I risultati parziali si scartano: importarli farebbe

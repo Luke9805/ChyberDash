@@ -19,12 +19,14 @@ class Progress:
     phase: str | None = None
 
 
+# Fasce proporzionate ai tempi misurati su una /24 reale con una decina di host attivi (profilo servizi, 239 s):
+# ricerca degli host 20%, porte 33%, servizi 46%, script 1%.
 # (inizio del nome della fase di Nmap, etichetta, inizio e fine della fascia in %)
 NMAP_PHASES = (
-    (("ping scan", "arp ping scan", "nd ping scan", "parallel dns"), "Ricerca degli host", 0, 5),
-    (("syn stealth scan", "connect scan"), "Scansione delle porte", 5, 55),
-    (("service scan",), "Riconoscimento dei servizi", 55, 90),
-    (("nse", "script scan"), "Ultimi controlli", 90, 99),
+    (("ping scan", "arp ping scan", "nd ping scan", "parallel dns"), "Ricerca degli host", 0, 20),
+    (("syn stealth scan", "connect scan"), "Scansione delle porte", 20, 55),
+    (("service scan",), "Riconoscimento dei servizi", 55, 97),
+    (("nse", "script scan"), "Ultimi controlli", 97, 99),
 )
 
 TASK = re.compile(r'<taskprogress task="([^"]*)"[^>]*? percent="([\d.]+)"')

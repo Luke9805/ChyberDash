@@ -46,19 +46,19 @@ def test_nmap_progress_maps_phases_to_one_bar(tmp_path):
         write(xml, text)  # sempre senza </nmaprun>: Nmap sta ancora scrivendo
         seen.append(nmap_progress(xml))
     assert [item.percent for item in seen] == sorted(item.percent for item in seen)
-    assert seen[2] == Progress(30, "Scansione delle porte")
+    assert seen[2] == Progress(38, "Scansione delle porte")
     assert seen[-1] == Progress(99, "Ultimi controlli")  # mai 100 finché la scansione non è finita
 
 
 def test_nmap_progress_never_goes_back(tmp_path):
     """Su reti grandi Nmap ripete le fasi per ogni gruppo di host."""
     xml = write(tmp_path / "scan.tmp", task("Service scan", 100) + task("SYN Stealth Scan", 10) + task("Fase sconosciuta", 5))
-    assert nmap_progress(xml) == Progress(90, "Scansione delle porte")
+    assert nmap_progress(xml) == Progress(97, "Scansione delle porte")
 
 
 def test_nmap_progress_ignores_a_tag_cut_in_half(tmp_path):
     xml = write(tmp_path / "scan.tmp", task("SYN Stealth Scan", 20) + '<taskprogress task="SYN Stealth Scan" time="1" perc')
-    assert nmap_progress(xml).percent == 15
+    assert nmap_progress(xml).percent == 27
 
 
 def test_nikto_progress(tmp_path):
@@ -87,7 +87,7 @@ def test_active_scans_of_every_kind(client, data):
     periodic, nikto, queued = client.get("/scans").json()
     assert periodic == {
         "id": PERIODIC, "scanner": "nmap", "kind": "periodica", "target": "172.30.99.0/24, 172.30.98.0/24", "profile": "servizi",
-        "status": "in corso", "progress": 30, "phase": "Scansione delle porte", "startedAt": "2023-11-14T22:13:20Z", "stopping": False,
+        "status": "in corso", "progress": 38, "phase": "Scansione delle porte", "startedAt": "2023-11-14T22:13:20Z", "stopping": False,
     }
     assert (nikto["id"], nikto["kind"], nikto["target"], nikto["profile"], nikto["progress"]) == (NIKTO, "nikto", "172.30.99.10:8080", None, 7)
     assert (queued["id"], queued["kind"], queued["status"], queued["progress"]) == (MANUAL, "manuale", "in coda", None)
@@ -100,7 +100,7 @@ def test_manual_scan_progress_uses_its_own_file(client, data):
     running(data, "nmap", id=MANUAL, kind="manuale", target="172.30.99.10", profile="rapida")
     write(data / "scans" / "incoming" / f".manuale-rapida-{MANUAL}.xml.tmp", task("Service scan", 100))
     [scan] = client.get("/scans").json()
-    assert (scan["kind"], scan["progress"]) == ("manuale", 90)
+    assert (scan["kind"], scan["progress"]) == ("manuale", 97)
 
 
 def test_stale_or_malformed_heartbeats_are_ignored(client, data):
