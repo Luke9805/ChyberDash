@@ -1,0 +1,210 @@
+\section{Requisiti, architettura e stack tecnologico}
+\label{sec:requisiti-architettura}
+
+La Sezione~3 presenta l'architettura proposta. Questa sezione definisce i requisiti del sistema, mostra quali ne
+hanno determinato la struttura, descrive l'architettura da più punti di vista e motiva le tecnologie scelte. I dettagli di realizzazione sono nella Sezione~\ref{sec:implementazione}.
+
+\subsection{Requisiti del sistema}
+\label{sec:requisiti}
+Il sistema si rivolge a tre figure: l'amministratore di rete, che consulta gli incident e applica le mitigazioni; il
+responsabile della sicurezza, che definisce i vincoli di isolamento, accesso e privacy; gli sviluppatori, che mantengono
+i singoli moduli. I requisiti funzionali comprendono tre requisiti utente (RU), che esprimono gli obiettivi
+dell'amministratore, ciascuno scomposto in requisiti di sistema (RS), che specificano le operazioni del software
+(Tabella~\ref{tab:requisiti-rs}). I requisiti non funzionali (RNF) sono nella Tabella~\ref{tab:requisiti-rnf}.
+
+\begin{table}[htbp]
+  \centering
+  \small
+  \caption{Requisiti funzionali.}
+  \label{tab:requisiti-rs}
+  \begin{tabularx}{\textwidth}{@{}l>{\raggedright\arraybackslash}X@{}}
+    \toprule
+    Codice & Requisito \\
+    \midrule
+    \textbf{RU-1} & \textbf{L'amministratore è avvisato automaticamente quando una modifica della rete introduce nuove vulnerabilità} \\
+    RS-1.1 & Eseguire scansioni periodiche con Nmap, con rilevamento delle versioni, a intervallo configurabile \\
+    RS-1.2 & Salvare ogni scansione come snapshot e confrontarla con la precedente per rilevare porte nuove o servizi variati \\
+    RS-1.3 & In assenza di variazioni, aggiornare lo storico e saltare le analisi di approfondimento (Nikto e LLM) \\
+    RS-1.4 & Se varia una porta aperta, avviare Nikto solo per i servizi web (HTTP/HTTPS); per gli altri passare direttamente all'analisi CVE \\
+    \midrule
+    \textbf{RU-2} & \textbf{L'amministratore riceve una spiegazione chiara delle vulnerabilità e indicazioni per risolverle} \\
+    RS-2.1 & Estrarre dagli output di Nmap e Nikto versioni dei servizi, percorsi esposti e codici delle anomalie \\
+    RS-2.2 & Correlare i dati estratti con un database CVE per determinare la severità delle vulnerabilità \\
+    RS-2.3 & Inviare i dati normalizzati (pacchetto \emph{incident}) al modello linguistico locale tramite Ollama \\
+    RS-2.4 & Produrre un report con descrizione del rischio, livello di criticità e azioni di mitigazione \\
+    \midrule
+    \textbf{RU-3} & \textbf{L'amministratore consulta in sicurezza lo stato corrente e storico della rete da un'unica interfaccia} \\
+    RS-3.1 & Richiedere l'autenticazione, con credenziali cifrate, prima di mostrare i dati o modificare le soglie \\
+    RS-3.2 & Mostrare host, porte attive, storico delle variazioni e incident con i relativi report \\
+    RS-3.3 & Notificare l'amministratore al superamento di una soglia di severità configurabile \\
+    \bottomrule
+  \end{tabularx}
+\end{table}
+
+\begin{table}[htbp]
+  \centering
+  \small
+  \caption{Requisiti non funzionali.}
+  \label{tab:requisiti-rnf}
+  \begin{tabularx}{\textwidth}{@{}l>{\raggedright\arraybackslash}p{3.3cm}>{\raggedright\arraybackslash}X@{}}
+    \toprule
+    Codice & Caratteristica & Requisito \\
+    \midrule
+    RNF-1 & Efficienza & Elaborazione di un incident da parte del modello entro 60 secondi, su hardware consumer con almeno 16~GB di RAM \\
+    RNF-2 & Efficienza & Vista principale della dashboard caricata entro 2 secondi nel 95\,\% delle richieste \\
+    RNF-3 & Capacità di interazione & Un amministratore al primo utilizzo trova un incident e le relative mitigazioni entro 1 minuto, senza manuali \\
+    RNF-4 & Privacy & Scansioni, log e inferenze eseguiti in locale, senza trasmettere dati a servizi cloud esterni \\
+    RNF-5 & Isolamento & Backend, modello e archivio dati su una rete Docker isolata; scanner con accesso limitato alle sottoreti configurate \\
+    RNF-6 & Affidabilità & Riavvio automatico entro 10 secondi di un container di scansione arrestato in modo anomalo, senza perdita dello storico \\
+    RNF-7 & Portabilità & Esecuzione su Linux e Windows con Docker, senza modifiche al codice \\
+    RNF-8 & Manutenibilità & Ogni componente in un container indipendente, aggiornabile o sostituibile senza effetti sugli altri \\
+    RNF-9 & Distribuzione & Rilascio tramite un file dichiarativo Docker Compose \\
+    RNF-10 & Conformità al GDPR & Solo metadati tecnici di rete, nessun traffico utente; cancellazione automatica oltre i 90 giorni \\
+    \bottomrule
+  \end{tabularx}
+\end{table}
+
+\subsection{Requisiti che determinano l'architettura}
+Non tutti i requisiti influenzano la struttura del sistema allo stesso modo. Quelli della
+Tabella~\ref{tab:driver} ne hanno determinato le scelte principali.
+
+\begin{table}[htbp]
+  \centering
+  \small
+  \caption{Requisiti determinanti e decisioni architetturali conseguenti.}
+  \label{tab:driver}
+  \begin{tabularx}{\textwidth}{@{}>{\raggedright\arraybackslash}p{2.1cm}>{\raggedright\arraybackslash}p{3.4cm}>{\raggedright\arraybackslash}X@{}}
+    \toprule
+    Requisito & Esigenza & Decisione \\
+    \midrule
+    \mbox{RS-1.2}, \mbox{RS-1.3} & Analizzare solo ciò che cambia & Storico persistente degli snapshot; il confronto decide se avviare le fasi successive \\
+    \mbox{RS-1.4} & Limitare il traffico invasivo & Nikto riceve dal backend solo host e porta dei servizi web nuovi o modificati \\
+    \mbox{RNF-1} & 60~s su hardware consumer & Modello quantizzato; dati già filtrati prima del prompt; punteggio calcolato senza modello \\
+    \mbox{RNF-4} & Nessun dato all'esterno & Modello e database CVE locali; Ollama senza accesso a Internet \\
+    \mbox{RNF-5} & Isolamento & Reti Docker separate; scanner e backend comunicano solo tramite file \\
+    \mbox{RNF-6} & Ripresa dopo un arresto & Stato su disco (database e coda), riavvio automatico dei container \\
+    \mbox{RNF-7}, \mbox{RNF-9} & Portabilità e distribuzione & Un solo file Docker Compose; nessuna dipendenza da installare sull'host oltre a Docker \\
+    \mbox{RNF-8} & Moduli sostituibili & Un container per componente, con interfacce basate su file XML/JSON e HTTP \\
+    \mbox{RNF-10} & Solo metadati, 90 giorni & Schema del database privo di traffico utente; pulizia periodica nel backend \\
+    \bottomrule
+  \end{tabularx}
+\end{table}
+
+\subsection{Architettura dei container}
+Il sistema è composto da cinque container, uno per ciascun componente previsto da RNF-8: i due scanner, il backend, il
+modello linguistico e la dashboard. Il backend è l'unico orchestratore: decide cosa analizzare, conserva
+lo stato ed espone le API. Gli altri componenti non si conoscono tra loro. La
+Figura~\ref{fig:architettura-realizzata} mostra i container, le reti e il volume condiviso.
+
+I componenti usano due forme di comunicazione:
+\begin{itemize}
+  \item \textbf{asincrona, tramite file}, tra backend e scanner: una scansione può durare minuti e non deve tenere
+        aperta una connessione, inoltre le due parti non condividono alcuna rete;
+  \item \textbf{sincrona, tramite HTTP}, tra dashboard e backend e tra backend e Ollama, sulla rete interna.
+\end{itemize}
+
+\subsection{Architettura della pipeline di analisi}
+L'elaborazione è una sequenza di fasi in cui ciascuna riduce il lavoro della successiva
+(Figura~\ref{fig:pipeline}). Il confronto elimina le scansioni senza variazioni, Nikto si limita ai servizi web, la
+correlazione seleziona le CVE pertinenti e il modello riceve solo il pacchetto risultante. Le operazioni più
+costose, cioè Nikto e l'inferenza, vengono quindi eseguite il meno possibile.
+
+\input{figure/pipeline}
+
+La fase raggiunta da ogni incident è salvata nel database. Un errore in una fase non blocca le altre: se Nikto non
+risponde, l'incident prosegue senza i suoi rilievi; se Ollama non è disponibile, dopo alcuni tentativi il
+report viene costruito da regole fisse.
+
+\subsection{Architettura del backend}
+Il backend è un unico processo, organizzato in moduli con responsabilità distinte:
+\begin{itemize}
+  \sloppy
+  \item \textbf{Interfaccia:} le API REST, con controllo dell'accesso e validazione dei dati in ingresso
+        (\texttt{api/}, \texttt{auth.py}, \texttt{schemas.py}).
+  \item \textbf{Regole:} confronto, decisioni della pipeline e punteggio (\texttt{diff.py}, \texttt{pipeline.py},
+        \texttt{scoring.py}). Confronto e decisioni non accedono a rete o database, quindi si provano in isolamento.
+  \item \textbf{Integrazioni:} parser XML, coda su file, database CVE, Ollama e posta elettronica (\texttt{parsers/},
+        \texttt{jobqueue.py}, \texttt{cve/}, \texttt{llm.py}, \texttt{notify.py}).
+  \item \textbf{Persistenza:} tabelle e gestione dello storico (\texttt{models.py}, \texttt{db.py},
+        \texttt{snapshots.py}, \texttt{retention.py}).
+\end{itemize}
+Accanto alle API lavorano quattro attività periodiche indipendenti: importazione dei risultati e avanzamento degli
+incident, valutazione con il modello, invio delle notifiche e cancellazione dei dati scaduti. Sono separate perché
+un'inferenza di decine di secondi non deve ritardare l'importazione di una scansione.
+
+\subsection{Architettura della dashboard}
+La dashboard ha un proprio lato server, che fa da intermediario tra il browser e il backend. Le pagine vengono generate
+sul server con i dati già inseriti e le modifiche passano da funzioni eseguite sul server. Ne derivano due
+vantaggi: il backend non deve essere raggiungibile dal browser (RNF-5) e il token di sessione non è mai
+accessibile al codice JavaScript della pagina (RS-3.1). La dashboard non accede al database: tutti i dati
+passano dalle API.
+
+\subsection{Modello dei dati}
+Il database ruota attorno a due entità principali:
+\begin{itemize}
+  \item lo \textbf{snapshot}, cioè una scansione, contiene gli host rilevati e, per ciascuno, le porte con servizio,
+        versione e CPE;
+  \item l'\textbf{incident}, collegato allo snapshot che lo ha generato, contiene i rilievi di Nikto, le CVE
+        correlate e il report del modello.
+\end{itemize}
+A queste si aggiungono l'inventario degli host, le impostazioni e gli utenti. Eliminare uno snapshot elimina
+anche tutto ciò che ne dipende: la cancellazione richiesta da RNF-10 non lascia quindi dati orfani. Il database CVE è in
+un file separato, perché contiene informazioni pubbliche, con un ciclo di aggiornamento proprio.
+
+\subsection{Stack tecnologico}
+La Tabella~\ref{tab:stack} elenca le tecnologie per livello, con il motivo della scelta. Sono tutte
+utilizzabili gratuitamente.
+
+\begin{table}[htbp]
+  \centering
+  \small
+  \caption{Stack tecnologico e motivazioni.}
+  \label{tab:stack}
+  \begin{tabularx}{\textwidth}{@{}>{\raggedright\arraybackslash}p{2.1cm}>{\raggedright\arraybackslash}p{3.9cm}>{\raggedright\arraybackslash}X@{}}
+    \toprule
+    Livello & Tecnologia & Motivo della scelta \\
+    \midrule
+    Scansione & Nmap, Nikto 2.1.6, script di shell su Alpine Linux 3.20 & Strumenti consolidati con output XML; immagini ridotte \\
+    Backend & Python 3.12, FastAPI 0.115, Uvicorn & Adatto a parsing e integrazione; validazione dei dati e documentazione delle API generate dai tipi \\
+    Dati & SQLite, SQLModel & Nessun server da gestire; un solo processo scrive nel database, quindi non serve un DBMS separato \\
+    Librerie di supporto & defusedxml, ijson, httpx, PyJWT & XML da host non fidati, lettura progressiva dei feed CVE, chiamate a Ollama, token di sessione \\
+    Modello & Ollama 0.40, \texttt{qwen3.5:9b} quantizzato & Esecuzione locale anche senza GPU; modello sostituibile dalle impostazioni; risposte vincolate a uno schema JSON \\
+    Dashboard & Next.js 16, React 19, TypeScript, Tailwind CSS 4, Node.js 24 & Pagine generate sul server; tipi verificati in compilazione e confrontati con le API \\
+    Distribuzione & Docker, Docker Compose & Isolamento, riavvio automatico e avvio con un solo comando \\
+    Verifica & pytest, ESLint, Mailpit, Chromium & Test del backend, controllo statico, posta di prova, misure nel browser \\
+    \bottomrule
+  \end{tabularx}
+\end{table}
+
+Due scelte comportano un compromesso. SQLite è adatto a una singola installazione con pochi
+utenti, ma andrebbe sostituito se più istanze del backend dovessero scrivere contemporaneamente.
+L'uso di due linguaggi, Python e TypeScript, impone di mantenere allineati i formati dei dati: il rischio è
+controllato dal test di contratto descritto nella Sezione~\ref{sec:metodologia}.
+
+\subsection{Tracciabilità dei requisiti funzionali}
+La Tabella~\ref{tab:tracciabilita} associa ogni requisito di sistema ai componenti che lo realizzano. L'esito delle
+verifiche corrispondenti è nella Tabella~\ref{tab:verifica-rs}.
+
+\begin{table}[htbp]
+  \centering
+  \small
+  \caption{Requisiti funzionali e componenti che li realizzano.}
+  \label{tab:tracciabilita}
+  \begin{tabularx}{\textwidth}{@{}l>{\raggedright\arraybackslash}X>{\raggedright\arraybackslash}p{5.1cm}@{}}
+    \toprule
+    Requisito & Funzione & Componente \\
+    \midrule
+    \mbox{RS-1.1} & Scansione periodica & \texttt{scanner-nmap} \\
+    \mbox{RS-1.2} & Snapshot e confronto & backend: \texttt{snapshots.py}, \texttt{diff.py} \\
+    \mbox{RS-1.3} & Nessuna analisi senza variazioni & backend: \texttt{pipeline.py} \\
+    \mbox{RS-1.4} & Nikto solo sui servizi web & backend: \texttt{pipeline.py}; \texttt{scanner-nikto} \\
+    \mbox{RS-2.1} & Estrazione dei dati dagli XML & backend: \texttt{parsers/} \\
+    \mbox{RS-2.2} & Correlazione CVE e gravità & backend: \texttt{cve/}, \texttt{scoring.py} \\
+    \mbox{RS-2.3} & Pacchetto incident al modello & backend: \texttt{llm.py}; \texttt{ollama} \\
+    \mbox{RS-2.4} & Report e mitigazioni & \texttt{ollama}; criticità da \texttt{scoring.py} \\
+    \mbox{RS-3.1} & Accesso autenticato & backend: \texttt{auth.py}; \texttt{dashboard} \\
+    \mbox{RS-3.2} & Stato, storico e incident & \texttt{dashboard}; backend: \texttt{api/} \\
+    \mbox{RS-3.3} & Notifica sopra soglia & backend: \texttt{notify.py} \\
+    \bottomrule
+  \end{tabularx}
+\end{table}

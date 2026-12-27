@@ -2,7 +2,7 @@
 \label{sec:implementazione}
 
 Questa sezione descrive il sistema realizzato a partire dall'architettura della Sezione~3 e dai requisiti
-delle Sezioni~5 e~6, motivando le scelte progettuali fatte durante lo sviluppo. Il codice sorgente,
+della Sezione~\ref{sec:requisiti}, motivando le scelte progettuali fatte durante lo sviluppo. Il codice sorgente,
 la documentazione di installazione e le prove descritte nella Sezione~\ref{sec:verifica} sono disponibili
 nel repository del progetto.
 
@@ -89,7 +89,7 @@ Lo storico continua a registrare lo spegnimento e la riaccensione dell'host, ma 
 di un host irraggiungibile non vengono segnate come chiuse, perché non sono state verificate.
 
 \subsection{Correlazione con un database CVE locale}
-La specifica iniziale prevedeva di interrogare API pubbliche per le vulnerabilità (Sezione~3.5). In fase di
+La specifica iniziale prevedeva di interrogare API pubbliche per le vulnerabilità. In fase di
 implementazione abbiamo scelto un database locale per rispettare alla lettera RNF-4: interrogare un servizio
 esterno con prodotto e versione di ogni servizio scoperto significherebbe trasmettere all'esterno l'inventario
 della rete. Il backend scarica i feed pubblici del National Vulnerability Database~\cite{nvdfeeds} nel formato
@@ -168,7 +168,7 @@ minimizzazione e limitazione della conservazione del GDPR~\cite{gdpr}. SQLite è
 record eliminati restano leggibili nel file del database, come abbiamo verificato.
 
 \subsection{Dimensione del codice}
-La stima della Sezione~7.1 prevedeva circa 2\,750 righe di codice Python per il backend. A consuntivo il backend
+La stima iniziale, basata sui Function Point, prevedeva circa 2\,750 righe di codice Python per il backend. A consuntivo il backend
 ne conta circa 3\,160, escludendo righe vuote, commenti e documentazione: uno scostamento del 15\,\%. A queste
 si aggiungono circa 1\,900 righe di TypeScript per la dashboard e circa 190 righe di script per gli scanner, che
 la stima non considerava, e circa 1\,900 righe di test automatici.
