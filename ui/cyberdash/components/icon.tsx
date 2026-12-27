@@ -4,6 +4,7 @@ const paths: Record<string, ReactNode> = {
   radar: <><circle cx="12" cy="12" r="8" /><circle cx="12" cy="12" r="3" /><path d="M12 2v3m0 14v3M2 12h3m14 0h3M12 12l6-6" /></>,
   plus: <path d="M12 5v14M5 12h14" />,
   play: <path d="m9 7 8 5-8 5V7Z" />,
+  stop: <rect x="7" y="7" width="10" height="10" rx="1.5" />,
   copy: <><rect x="8" y="8" width="11" height="11" rx="2" /><path d="M16 8V6a2 2 0 0 0-2-2H6a2 2 0 0 0-2 2v8a2 2 0 0 0 2 2h2" /></>,
   trash: <><path d="M4 7h16M9 7V4h6v3m3 0-1 13H7L6 7" /><path d="M10 11v5m4-5v5" /></>,
   history: <><path d="M3 12a9 9 0 1 0 3-6.7L3 8" /><path d="M3 3v5h5m4-1v5l3 2" /></>,

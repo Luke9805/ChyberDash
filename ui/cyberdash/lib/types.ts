@@ -132,7 +132,7 @@ export type PipelineRun = {
   stages: PipelineStage[]
 }
 
-export type ScanJobStatus = 'in coda' | 'in corso' | 'completata' | 'fallita'
+export type ScanJobStatus = 'in coda' | 'in corso' | 'completata' | 'fallita' | 'interrotta'
 
 /** Scansione manuale accodata dalla dashboard: asincrona, lo stato si segue finché non è importata. */
 export type ScanJob = {
@@ -142,6 +142,23 @@ export type ScanJob = {
   status: ScanJobStatus
   /** Snapshot creato, quando la scansione è completata. */
   snapshotId?: string | null
+}
+
+/** Scansione in corso o in coda, di qualunque tipo (riquadro "Scansioni in corso"). */
+export type ActiveScan = {
+  id: string
+  scanner: 'nmap' | 'nikto'
+  kind: ScanKind | 'nikto'
+  target: string
+  /** Assente per Nikto. */
+  profile?: ScanProfile | null
+  status: 'in coda' | 'in corso'
+  /** Percentuale stimata; null finché lo scanner non ne fornisce una. */
+  progress?: number | null
+  phase?: string | null
+  startedAt?: string | null
+  /** Blocco richiesto, lo scanner non l'ha ancora eseguito. */
+  stopping: boolean
 }
 
 export type NotifyChannel = 'email' | 'telegram' | 'webhook'

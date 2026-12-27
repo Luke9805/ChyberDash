@@ -9,6 +9,7 @@ import { formatDateTime, formatLatency, nmapOutput, PROFILE_LABEL, portVersion }
 import { SEVERITY_LABEL } from '@/lib/severity'
 import type { HistoryEntry } from '@/lib/api'
 import type { HostDiff, HostOverview, HostScan, Incident, ScanJob, ScanProfile, Snapshot } from '@/lib/types'
+import { ActiveScans } from './active-scans'
 import { Icon } from './icon'
 import { DiffLines, ScoreRing, SeverityPill } from './ui'
 
@@ -33,6 +34,7 @@ function jobMessage(job: ScanJob): string {
     case 'in corso': return `Scansione di ${job.target} in corso (${PROFILE_LABEL[job.profile]})…`
     case 'completata': return `Scansione di ${job.target} completata: snapshot ${job.snapshotId}, confrontato con il precedente.`
     case 'fallita': return `Scansione di ${job.target} fallita: host non raggiungibile o errore di Nmap (vedi data/status/ nel volume).`
+    case 'interrotta': return `Scansione di ${job.target} bloccata: nessuno snapshot salvato.`
   }
 }
 
@@ -205,6 +207,7 @@ export function ScanWorkspace({ hosts, snapshots, incidents, history: historyEnt
         <span>{scanError ?? (job ? jobMessage(job) : 'Lo snapshot manuale viene confrontato con il precedente come quelli periodici.')}</span>
         <span>Solo reti autorizzate</span>
       </p>
+      <ActiveScans refreshKey={job ? `${job.id} ${job.status}` : ''} />
     </>
   )
 

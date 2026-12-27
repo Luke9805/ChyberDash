@@ -106,6 +106,22 @@ button.popover-row { width: 100%; text-align: left; background: transparent; bor
 .command-hint { display: flex; justify-content: space-between; gap: 16px; margin: 9px 4px 0; color: #59645f; font-size: 11px; }
 .command-hint.error { color: #ee8989; }
 
+/* ───────────── Scansioni in corso ───────────── */
+.active-scans { margin: 18px 0; padding: 14px 18px; border: 1px solid #252d29; background: #101412; border-radius: 11px; }
+.active-scan { display: grid; grid-template-columns: minmax(0, 1fr) auto auto; gap: 9px 16px; align-items: center; margin-top: 12px; }
+.active-scan + .active-scan { padding-top: 12px; border-top: 1px solid #222a26; }
+.active-scan-copy { min-width: 0; display: grid; gap: 3px; }
+.active-scan-copy strong { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-size: 13px; }
+.active-scan-copy small { color: #8b9691; font-size: 11px; }
+.active-scan-percent { min-width: 44px; text-align: right; color: #7df1b3; font-family: var(--font-mono); font-size: 16px; }
+.active-scan .compare-button { min-width: 104px; justify-content: center; }
+.active-scan .compare-button:disabled { opacity: .6; cursor: wait; }
+.progress-bar { grid-column: 1 / -1; height: 6px; overflow: hidden; background: #222a26; border-radius: 3px; }
+.progress-bar i { display: block; width: 0; height: 100%; background: #75eaae; border-radius: 3px; transition: width .6s ease; }
+.progress-bar.indeterminate i { width: 30%; animation: progress-slide 1.6s ease-in-out infinite; }
+@keyframes progress-slide { from { transform: translateX(-100%); } to { transform: translateX(340%); } }
+@media (prefers-reduced-motion: reduce) { .progress-bar i { transition: none; } .progress-bar.indeterminate i { width: 100%; opacity: .35; animation: none; } }
+
 /* ───────────── Card risultati ───────────── */
 .result-card { margin-top: 18px; overflow: hidden; border: 1px solid #252d29; background: #101412; border-radius: 11px; }
 .result-header { min-height: 75px; padding: 14px 18px; display: flex; align-items: center; justify-content: space-between; gap: 16px; border-bottom: 1px solid #222a26; }

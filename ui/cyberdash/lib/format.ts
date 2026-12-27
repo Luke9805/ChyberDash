@@ -10,6 +10,12 @@ export const formatTime = (iso: string) => time.format(new Date(iso))
 /** Latenza misurata da Nmap: sulle reti locali spesso sotto il millisecondo. */
 export const formatLatency = (ms: number | null | undefined) => (ms == null ? '—' : ms < 1 ? '<1 ms' : `${Math.round(ms)} ms`)
 
+/** Durata leggibile: 45 → "45 s", 125 → "2 min 05 s". */
+export function formatDuration(seconds: number): string {
+  const total = Math.max(0, Math.round(seconds))
+  return total < 60 ? `${total} s` : `${Math.floor(total / 60)} min ${String(total % 60).padStart(2, '0')} s`
+}
+
 export const PROFILE_LABEL: Record<ScanProfile, string> = {
   rapida: 'Rapida (-F)',
   servizi: 'Rilevamento servizi (-sV)',

@@ -1,4 +1,5 @@
 import Link from 'next/link'
+import { ActiveScans } from '@/components/active-scans'
 import { Icon } from '@/components/icon'
 import { DiffLines, PipelineStrip, ScoreRing, SeverityPill } from '@/components/ui'
 import { getHistory, getHosts, getIncidents, getSettings } from '@/lib/api'
@@ -21,6 +22,7 @@ function FirstRun({ subnets, intervalMin }: { subnets: string[]; intervalMin: nu
           <p>Non c&apos;è ancora nessuna scansione salvata.</p>
         </div>
       </div>
+      <ActiveScans />
       <section className="panel">
         <div className="panel-head"><div><p className="eyebrow">Per iniziare</p><h2>Tre passi</h2></div></div>
         <div className="panel-body">
@@ -71,6 +73,8 @@ export default async function OverviewPage() {
           <div className="metric"><span>Prossima scansione</span><strong>{nextScan}</strong><small>Nmap -sV</small></div>
         </div>
       </div>
+
+      <ActiveScans />
 
       <section className="kpi-row">
         <div className="kpi">

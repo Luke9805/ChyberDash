@@ -9,7 +9,7 @@ import { redirect } from 'next/navigation'
 import { getSession } from '@/lib/auth'
 import { BackendUnavailable, backendFetch, errorDetail } from '@/lib/backend'
 import { setSessionCookie } from '@/lib/session'
-import type { Incident, IncidentStatus, ScanJob, ScanProfile, Settings } from '@/lib/types'
+import type { ActiveScan, Incident, IncidentStatus, ScanJob, ScanProfile, Settings } from '@/lib/types'
 
 const UNAVAILABLE = 'Il backend non risponde: controlla che il container sia avviato.'
 
@@ -54,6 +54,30 @@ export async function getScanJob(id: string): Promise<ScanResult> {
     const job = (await response.json()) as ScanJob
     if (job.status === 'completata') refresh()
     return { ok: true, job }
+  } catch (error) {
+    return { ok: false, error: unavailable(error) }
+  }
+}
+
+/** Scansioni in corso e in coda (periodiche, manuali e Nikto); null se il backend non risponde. */
+export async function getActiveScans(): Promise<ActiveScan[] | null> {
+  try {
+    const response = await call('/scans')
+    return response.ok ? ((await response.json()) as ActiveScan[]) : null
+  } catch (error) {
+    unavailable(error) // rilancia tutto ciò che non è un errore di rete, compreso il redirect al login
+    return null
+  }
+}
+
+export type StopResult = { ok: true } | { ok: false; error: string }
+
+/** Blocca una scansione in corso o la toglie dalla coda; i risultati parziali non vengono salvati. */
+export async function stopScan(id: string): Promise<StopResult> {
+  try {
+    const response = await call(`/scans/${encodeURIComponent(id)}/stop`, { method: 'POST' })
+    if (response.ok) return { ok: true }
+    return { ok: false, error: await errorDetail(response, `Scansione non bloccata (errore ${response.status}).`) }
   } catch (error) {
     return { ok: false, error: unavailable(error) }
   }
