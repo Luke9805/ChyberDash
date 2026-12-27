@@ -10,6 +10,12 @@
 # Gli XML vengono scritti in /data/scans/incoming/ con un file temporaneo nascosto
 # e poi rinominati: il backend non legge mai un file a metà.
 #
+# Avanzamento e blocco (dashboard, "Scansioni in corso"):
+#   - la scansione attiva è descritta nel campo "scan" di /data/status/nmap.json; la percentuale
+#     la ricava il backend dai <taskprogress> che Nmap scrive nell'XML temporaneo;
+#   - per bloccarla il backend crea /data/jobs/nmap/<id>.cancel. L'XML parziale viene buttato:
+#     importarlo farebbe risultare spenti gli host non ancora controllati.
+#
 # Sicurezza: dai file arrivano solo bersagli (validati) e il NOME del profilo.
 # Le opzioni di Nmap sono fisse qui sotto: non si possono iniettare --script, -oN, -iL...
 set -u
@@ -25,7 +31,7 @@ OUT="$DATA/scans/incoming"
 STATUS="$DATA/status"
 POLL=${POLL_SECONDS:-5}
 
-mkdir -p "$JOBS/done" "$JOBS/failed" "$OUT" "$STATUS"
+mkdir -p "$JOBS/done" "$JOBS/failed" "$JOBS/cancelled" "$OUT" "$STATUS"
 
 log() { echo "$(date -u +%Y-%m-%dT%H:%M:%SZ) [nmap] $*"; }
 
@@ -34,14 +40,20 @@ log() { echo "$(date -u +%Y-%m-%dT%H:%M:%SZ) [nmap] $*"; }
 recover() {
   for running in "$JOBS"/*.running; do
     [ -e "$running" ] || break
-    mv "$running" "${running%.running}.json" && log "job $(basename "$running" .running) rimesso in coda dopo un riavvio"
+    id=$(basename "$running" .running)
+    if [ -e "$JOBS/$id.cancel" ]; then
+      mv "$running" "$JOBS/cancelled/$id.json" && log "job $id bloccato prima del riavvio: non riparte"
+    else
+      mv "$running" "$JOBS/$id.json" && log "job $id rimesso in coda dopo un riavvio"
+    fi
   done
-  rm -f "$OUT"/.*.tmp
+  rm -f "$OUT"/.*.tmp "$JOBS"/*.cancel
 }
 
 # docker stop manda SIGTERM al PID 1: si esce subito invece di aspettare i 10 s del SIGKILL.
 # Comandi lunghi e attese girano in background con "wait", che il segnale interrompe.
-trap 'log "arresto richiesto"; exit 0' TERM INT
+# L'heartbeat torna "in attesa": la dashboard non deve mostrare una scansione che non gira più.
+trap 'log "arresto richiesto"; heartbeat "in attesa" "${next:-0}"; exit 0' TERM INT
 
 # Profilo → opzioni fisse.
 flags_for() {
@@ -69,22 +81,56 @@ valid_targets() {
   done
 }
 
+# $1 stato, $2 prossima scansione periodica, $3 (facoltativo) scansione attiva in JSON
 heartbeat() {
-  printf '{"state":"%s","next_run":%s,"updated":%s}\n' "$1" "$2" "$(date +%s)" >"$STATUS/.nmap.json.tmp" &&
+  printf '{"state":"%s","next_run":%s,"updated":%s,"scan":%s}\n' "$1" "$2" "$(date +%s)" "${3:-null}" >"$STATUS/.nmap.json.tmp" &&
     mv "$STATUS/.nmap.json.tmp" "$STATUS/nmap.json"
 }
 
-# $1 nome del file di output, $2 profilo, $3 bersagli separati da spazi
+# Scansione attiva per l'heartbeat: $1 id, $2 tipo, $3 bersagli, $4 profilo, $5 ora di inizio.
+scan_json() {
+  jq -cn --arg id "$1" --arg kind "$2" --arg target "$3" --arg profile "$4" --argjson started "$5" \
+    '{id: $id, kind: $kind, target: $target, profile: $profile, started: $started}'
+}
+
+# Termina il processo $1 appena compare il file $2. Gira in background accanto alla scansione.
+watch_cancel() {
+  while kill -0 "$1" 2>/dev/null; do
+    if [ -e "$2" ]; then
+      kill "$1" 2>/dev/null
+      return
+    fi
+    sleep 1
+  done
+}
+
+# $1 id, $2 nome del file di output, $3 profilo, $4 bersagli separati da spazi (già validati:
+# niente caratteri di shell, quindi si possono inserire nel comando di "script").
+# Restituisce 0 se completata, 1 se fallita, 2 se bloccata dall'utente.
 run_nmap() {
-  tmp="$OUT/.$1.tmp"
-  # Bersagli e opzioni vanno divisi sugli spazi: sono già stati validati.
-  # shellcheck disable=SC2046,SC2086
-  nmap $(flags_for "$2") -oX "$tmp" $3 >/dev/null 2>"$STATUS/nmap-last-error.log" &
-  if wait $!; then
-    mv "$tmp" "$OUT/$1"
+  tmp="$OUT/.$2.tmp"
+  cancel="$JOBS/$1.cancel"
+  # Nmap scrive l'avanzamento solo se ha un terminale: glielo dà "script". --stats-every va con "=":
+  # con lo spazio il parser del backend scambierebbe il valore per un bersaglio.
+  script -qec "exec nmap $(flags_for "$3") --stats-every=2s -oX '$tmp' $4" /dev/null \
+    </dev/null >"$STATUS/nmap-last-output.log" 2>&1 &
+  scan_pid=$!
+  watch_cancel "$scan_pid" "$cancel" &
+  watch_pid=$!
+  wait "$scan_pid"
+  kill "$watch_pid" 2>/dev/null
+  # Conta l'XML, non il codice di uscita: "script" potrebbe non riportarlo dopo un segnale.
+  if grep -q '<finished .*exit="success"' "$tmp" 2>/dev/null; then
+    rm -f "$cancel" # richiesta arrivata a scansione già finita
+    mv "$tmp" "$OUT/$2"
     return 0
   fi
   rm -f "$tmp"
+  if [ -e "$cancel" ]; then
+    rm -f "$cancel"
+    return 2
+  fi
+  cp "$STATUS/nmap-last-output.log" "$STATUS/nmap-last-error.log" 2>/dev/null
   return 1
 }
 
@@ -97,16 +143,28 @@ process_jobs() {
     mv "$job" "$running" 2>/dev/null || continue # un altro processo l'ha già preso
     target=$(jq -r '.target // empty' "$running" 2>/dev/null)
     profile=$(jq -r '.profile // "servizi"' "$running" 2>/dev/null)
-    heartbeat "scansione manuale" "$next"
     # Un job con un profilo sconosciuto è sospetto: si rifiuta invece di "correggerlo".
-    if [ "$(safe_profile "$profile")" = "$profile" ] && valid_targets "$target" &&
-      run_nmap "manuale-$profile-$id.xml" "$profile" "$target"; then
-      mv "$running" "$JOBS/done/$id.json"
-      log "scansione manuale $id completata ($target, $profile)"
-    else
-      mv "$running" "$JOBS/failed/$id.json"
-      log "scansione manuale $id fallita o rifiutata ($target, $profile)"
+    result=1
+    if [ "$(safe_profile "$profile")" = "$profile" ] && valid_targets "$target"; then
+      heartbeat "scansione manuale" "$next" "$(scan_json "$id" manuale "$target" "$profile" "$(date +%s)")"
+      run_nmap "$id" "manuale-$profile-$id.xml" "$profile" "$target"
+      result=$?
     fi
+    case "$result" in
+      0)
+        mv "$running" "$JOBS/done/$id.json"
+        log "scansione manuale $id completata ($target, $profile)"
+        ;;
+      2)
+        mv "$running" "$JOBS/cancelled/$id.json"
+        log "scansione manuale $id bloccata dalla dashboard ($target, $profile)"
+        ;;
+      *)
+        mv "$running" "$JOBS/failed/$id.json"
+        log "scansione manuale $id fallita o rifiutata ($target, $profile)"
+        ;;
+    esac
+    heartbeat "in attesa" "$next"
   done
 }
 
@@ -114,6 +172,7 @@ next=0
 last_config=""
 waiting_logged=""
 recover
+heartbeat "in attesa" 0
 log "avviato: configurazione in $CONFIG, job in $JOBS"
 
 while :; do
@@ -144,17 +203,19 @@ while :; do
       next=$((now + interval * 60))
     else
       waiting_logged=""
-      heartbeat "scansione periodica" "$now"
       started=$(date +%s)
-      if run_nmap "periodica-$profile-$started.xml" "$profile" "$targets"; then
-        log "scansione periodica completata in $(($(date +%s) - started)) s ($targets)"
-      else
-        log "scansione periodica fallita, vedi $STATUS/nmap-last-error.log"
-      fi
+      heartbeat "scansione periodica" "$now" "$(scan_json "p$started" periodica "$targets" "$profile" "$started")"
+      run_nmap "p$started" "periodica-$profile-$started.xml" "$profile" "$targets"
+      case $? in
+        0) log "scansione periodica completata in $(($(date +%s) - started)) s ($targets)" ;;
+        2) log "scansione periodica bloccata dalla dashboard: la prossima parte all'orario previsto" ;;
+        *) log "scansione periodica fallita, vedi $STATUS/nmap-last-error.log" ;;
+      esac
       next=$((started + interval * 60))
     fi
   fi
 
+  rm -f "$JOBS"/*.cancel # nessuna scansione attiva: eventuali richieste sono arrivate troppo tardi
   heartbeat "in attesa" "$next"
   sleep "$POLL" &
   wait $!
