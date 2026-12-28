@@ -3,6 +3,7 @@
 import Link from 'next/link'
 import { usePathname } from 'next/navigation'
 import { useState } from 'react'
+import { Brand } from './brand'
 import { Icon } from './icon'
 import { SeverityPill } from './ui'
 import { formatTime } from '@/lib/format'
@@ -34,7 +35,7 @@ export function Topbar({ engine, alerts, openIncidents, username }: { engine: En
 
   return (
     <header className="topbar">
-      <Link href="/" className="brand"><span className="brand-mark"><Icon name="radar" size={19} /></span><span>CyberDash</span></Link>
+      <Link href="/" className="brand"><Brand /></Link>
 
       <nav className="nav-tabs" aria-label="Sezioni">
         {NAV.map((item) => {

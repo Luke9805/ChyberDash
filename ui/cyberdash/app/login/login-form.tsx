@@ -2,6 +2,7 @@
 
 import { useSearchParams } from 'next/navigation'
 import { Suspense, useActionState } from 'react'
+import { Brand } from '@/components/brand'
 import { Icon } from '@/components/icon'
 import { login } from './actions'
 
@@ -21,7 +22,7 @@ export function LoginForm() {
 
   return (
     <form className="login-card" action={action}>
-      <div className="brand"><span className="brand-mark"><Icon name="radar" size={19} /></span><span>CyberDash</span></div>
+      <div className="brand"><Brand /></div>
       <p className="eyebrow">Area riservata</p>
       <h1>Accedi</h1>
       <p>Accesso riservato agli amministratori di rete.</p>

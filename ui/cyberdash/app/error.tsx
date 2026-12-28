@@ -4,7 +4,7 @@
 // In produzione Next.js non inoltra al browser il messaggio originale: il dettaglio è nei log del server.
 
 import { useEffect } from 'react'
-import { Icon } from '@/components/icon'
+import { Brand } from '@/components/brand'
 
 export default function ErrorPage({ error, retry }: { error: unknown; retry: () => void }) {
   useEffect(() => {
@@ -14,7 +14,7 @@ export default function ErrorPage({ error, retry }: { error: unknown; retry: () 
   return (
     <main className="login-shell">
       <div className="login-card">
-        <div className="brand"><span className="brand-mark"><Icon name="radar" size={19} /></span><span>CyberDash</span></div>
+        <div className="brand"><Brand /></div>
         <p className="eyebrow">Errore</p>
         <h1>Dati non disponibili</h1>
         <p>Il backend non risponde o ha restituito un errore. Controlla che il container sia avviato (docker compose ps) e riprova.</p>
