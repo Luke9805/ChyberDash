@@ -1,4 +1,5 @@
 import { Suspense, type ReactNode } from 'react'
+import { AutoRefresh } from '@/components/auto-refresh'
 import { Topbar } from '@/components/topbar'
 import { getEngineStatus, getIncidents, getSettings } from '@/lib/api'
 import { getCurrentUser } from '@/lib/auth'
@@ -19,6 +20,7 @@ export default function DashboardLayout({ children }: { children: ReactNode }) {
         <TopbarWithData />
       </Suspense>
       {children}
+      <AutoRefresh />
     </main>
   )
 }

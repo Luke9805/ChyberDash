@@ -268,6 +268,10 @@ La dashboard non accede mai al database: i Server Component leggono i dati con `
 dalle Server Action di `app/actions.ts`, sempre con il token della sessione. Il browser non parla direttamente col
 backend. Con un database vuoto la Panoramica mostra i passi per iniziare.
 
+**Aggiornamento dei dati.** Scegliere un host o un incident cambia solo l'URL (`?host=`, `?id=`): i dati sono già nella
+pagina e il cambio è immediato. A tenerli aggiornati pensa `components/auto-refresh.tsx`, che li rilegge in sottofondo
+ogni 60 secondi e quando si torna sulla scheda. A scheda nascosta o con il backend spento non aggiorna nulla.
+
 ## Accesso alla dashboard e alle API
 Solo gli amministratori autenticati vedono i dati e cambiano le impostazioni (RS-3.1).
 
