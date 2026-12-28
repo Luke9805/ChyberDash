@@ -1,12 +1,12 @@
 'use client'
 
 import Link from 'next/link'
-import { usePathname, useRouter, useSearchParams } from 'next/navigation'
 import { type FormEvent, useEffect, useMemo, useRef, useState } from 'react'
 import { getScanJob, runManualScan } from '@/app/actions'
 import { diffHost } from '@/lib/diff'
 import { formatDateTime, formatLatency, nmapOutput, PROFILE_LABEL, portVersion } from '@/lib/format'
 import { SEVERITY_LABEL } from '@/lib/severity'
+import { useUrlSelection } from '@/lib/use-url-selection'
 import type { HistoryEntry } from '@/lib/api'
 import type { HostDiff, HostOverview, HostScan, Incident, ScanJob, ScanProfile, Snapshot } from '@/lib/types'
 import { ActiveScans } from './active-scans'
@@ -39,9 +39,7 @@ function jobMessage(job: ScanJob): string {
 }
 
 export function ScanWorkspace({ hosts, snapshots, incidents, history: historyEntries }: Props) {
-  const router = useRouter()
-  const pathname = usePathname()
-  const params = useSearchParams()
+  const [urlHost, setUrlHost] = useUrlSelection('host')
   const inputRef = useRef<HTMLInputElement>(null)
 
   const [target, setTarget] = useState('')
@@ -57,7 +55,7 @@ export function ScanWorkspace({ hosts, snapshots, incidents, history: historyEnt
   const [compareIds, setCompareIds] = useState<string[]>([])
 
   // L'host selezionato vive nell'URL (?host=), così i link da Panoramica e Incident lo aprono direttamente.
-  const selectedIp = hosts.some((host) => host.ip === params.get('host')) ? params.get('host')! : hosts[0]?.ip
+  const selectedIp = hosts.some((host) => host.ip === urlHost) ? urlHost! : hosts[0]?.ip
   const host = hosts.find((item) => item.ip === selectedIp)
 
   /** Tutte le scansioni dell'host selezionato, dalla più recente. */
@@ -110,7 +108,7 @@ export function ScanWorkspace({ hosts, snapshots, incidents, history: historyEnt
   function selectHost(ip: string) {
     setCompareIds([])
     setTerminalTab('nmap')
-    router.replace(`${pathname}?host=${ip}`, { scroll: false })
+    setUrlHost(ip)
   }
 
   // La scansione è asincrona: si chiede lo stato al backend finché non è completata o fallita.
@@ -135,12 +133,14 @@ export function ScanWorkspace({ hosts, snapshots, incidents, history: historyEnt
   }, [job])
 
   // A scansione completata si apre l'host scansionato, se è un singolo IP già in elenco.
-  const doneTarget = job?.status === 'completata' ? job.target : null
+  // Una volta sola per scansione: dopo, l'utente può scegliere un altro host.
+  const doneJob = job?.status === 'completata' ? job : null
+  const openedJobId = useRef<string | null>(null)
   useEffect(() => {
-    if (doneTarget && doneTarget !== selectedIp && hosts.some((item) => item.ip === doneTarget)) {
-      router.replace(`${pathname}?host=${doneTarget}`, { scroll: false })
-    }
-  }, [doneTarget, hosts, selectedIp, pathname, router])
+    if (!doneJob || openedJobId.current === doneJob.id || !hosts.some((item) => item.ip === doneJob.target)) return
+    openedJobId.current = doneJob.id
+    setUrlHost(doneJob.target)
+  }, [doneJob, hosts, setUrlHost])
 
   async function onRunScan(event: FormEvent) {
     event.preventDefault()

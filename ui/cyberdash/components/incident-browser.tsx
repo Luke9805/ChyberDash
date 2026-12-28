@@ -1,11 +1,11 @@
 'use client'
 
 import Link from 'next/link'
-import { usePathname, useRouter, useSearchParams } from 'next/navigation'
 import { useState, useTransition } from 'react'
 import { updateIncidentStatus } from '@/app/actions'
 import { formatDateTime } from '@/lib/format'
 import { exceedsThreshold, SEVERITY_LABEL, SEVERITY_ORDER, severityRank } from '@/lib/severity'
+import { useUrlSelection } from '@/lib/use-url-selection'
 import type { HostDiff, Incident, IncidentStatus, PipelineRun, Severity } from '@/lib/types'
 import { Icon } from './icon'
 import { DiffLines, PipelineStrip, ScoreRing, SeverityPill } from './ui'
@@ -43,9 +43,7 @@ function reportText(incident: Incident): string {
 }
 
 export function IncidentBrowser({ incidents, context, threshold }: Props) {
-  const router = useRouter()
-  const pathname = usePathname()
-  const params = useSearchParams()
+  const [selectedId, select] = useUrlSelection('id')
   const [statusOverride, setStatusOverride] = useState<Record<string, IncidentStatus>>({})
   const [severityFilter, setSeverityFilter] = useState<Severity | 'tutte'>('tutte')
   const [showResolved, setShowResolved] = useState(true)
@@ -57,7 +55,6 @@ export function IncidentBrowser({ incidents, context, threshold }: Props) {
   const sorted = [...withStatus].sort((a, b) => Number(a.status === 'risolto') - Number(b.status === 'risolto') || severityRank(b.severity) - severityRank(a.severity))
   const visible = sorted.filter((incident) => (severityFilter === 'tutte' || incident.severity === severityFilter) && (showResolved || incident.status !== 'risolto'))
 
-  const selectedId = params.get('id')
   const incident = withStatus.find((item) => item.id === selectedId) ?? visible[0] ?? sorted[0]
   const ctx = incident ? context[incident.id] : undefined
 
@@ -75,10 +72,6 @@ export function IncidentBrowser({ incidents, context, threshold }: Props) {
         return next
       })
     })
-  }
-
-  function select(id: string) {
-    router.replace(`${pathname}?id=${id}`, { scroll: false })
   }
 
   async function copyReport() {
