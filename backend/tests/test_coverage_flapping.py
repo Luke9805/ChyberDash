@@ -239,3 +239,42 @@ def test_history_api_diffs_match_the_import_on_a_random_lan(session, seed):
     for window in (snapshots, snapshots[-15:], snapshots[-1:]):
         diffs = history_diffs(session, list(window))
         assert {sid: _normalized(d) for sid, d in diffs.items()} == {s.id: expected[s.id] for s in window}
+
+
+def _count_queries(session, action) -> int:
+    from sqlalchemy import event
+
+    statements = []
+    listener = lambda _conn, _cursor, statement, *_rest: statements.append(statement)  # noqa: E731
+    event.listen(session.get_bind(), "before_cursor_execute", listener)
+    try:
+        action()
+    finally:
+        event.remove(session.get_bind(), "before_cursor_execute", listener)
+    return len(statements)
+
+
+def test_history_queries_do_not_grow_with_the_number_of_snapshots(session):
+    """Una porta sempre "tcpwrapped" e un host spento da tempo non devono costare una query a snapshot."""
+    from sqlmodel import select
+
+    from app.api.views import SNAPSHOT_LOAD
+    from app.snapshots import history_diffs
+
+    wrapped = HostInfo(ip="10.0.0.20", ports=[PortInfo(port=80, service="tcpwrapped")])
+    save(session, 0, online(HTTP), wrapped)
+    for n in range(1, 60):
+        save(session, 30 * n, wrapped)  # IP resta spento
+    snapshots = list(session.exec(select(models.Snapshot).options(SNAPSHOT_LOAD).order_by(models.Snapshot.taken_at)).all())
+
+    assert _count_queries(session, lambda: history_diffs(session, snapshots[-5:])) <= 10
+    assert _count_queries(session, lambda: history_diffs(session, snapshots[-50:])) <= 10
+
+
+def test_known_state_of_a_device_off_for_a_long_time(session):
+    save(session, 0, online(WEB_ALT, WEB_TLS))
+    for n in range(1, 60):
+        save(session, 30 * n)
+    state = known_state(session, IP, T0 + timedelta(days=3), coverage_from_specs(SERVIZI))
+    assert state.status == "offline"
+    assert {port.port for port in state.ports} == {8008, 8443}

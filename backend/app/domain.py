@@ -7,6 +7,7 @@ pipeline lavorano su di essi. Così la logica si testa senza database e senza XM
 from collections.abc import Mapping
 from dataclasses import dataclass, field
 from datetime import datetime
+from functools import lru_cache
 from typing import Optional
 
 # Nomi di servizio Nmap che indicano un'applicazione web (RS-1.4: solo questi vanno a Nikto).
@@ -26,6 +27,8 @@ UNIDENTIFIED_SERVICES = {"", "tcpwrapped", "unknown"}
 Coverage = Optional[dict[str, frozenset[int]]]
 
 
+# In cache: ogni profilo produce sempre la stessa stringa (circa 4 KB per "servizi") e lo storico la rilegge a ogni snapshot.
+@lru_cache(maxsize=16)
 def parse_port_ranges(spec: str) -> frozenset[int]:
     """"1,3-4,80" → {1, 3, 4, 80}. Solleva ValueError se il formato non è quello di Nmap."""
     ports: set[int] = set()
