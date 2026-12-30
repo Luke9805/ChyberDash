@@ -45,4 +45,5 @@ def explain_score(incident: models.Incident) -> str:
     if incident.cves:
         top = max(incident.cves, key=lambda match: match.cvss)
         return f"punteggio {incident.score}/100 ({incident.severity}): CVSS massimo {top.cvss} ({top.cve_id}), {len(incident.cves)} CVE, {len(incident.nikto)} rilievi Nikto"
-    return f"punteggio {incident.score}/100 ({incident.severity}): nuovo servizio esposto senza CVE note, {len(incident.nikto)} rilievi Nikto"
+    cves = ", CVE non controllate perché il database CVE è vuoto" if incident.cve_checked is False else " senza CVE note"
+    return f"punteggio {incident.score}/100 ({incident.severity}): {'servizio' if incident.requested else 'nuovo servizio'} esposto{cves}, {len(incident.nikto)} rilievi Nikto"

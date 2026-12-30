@@ -55,6 +55,9 @@ recover() {
 # L'heartbeat torna "in attesa": la dashboard non deve mostrare una scansione che non gira più.
 trap 'log "arresto richiesto"; heartbeat "in attesa" "${next:-0}"; exit 0' TERM INT
 
+# Nome degli host che non sono nel DNS: mDNS (script nostro) e NetBIOS (se SMB è aperto).
+NAME_SCRIPTS=cyberdash-name,nbstat
+
 # Profilo → opzioni fisse.
 flags_for() {
   case "$1" in
@@ -112,7 +115,7 @@ run_nmap() {
   cancel="$JOBS/$1.cancel"
   # Nmap scrive l'avanzamento solo se ha un terminale: glielo dà "script". --stats-every va con "=":
   # con lo spazio il parser del backend scambierebbe il valore per un bersaglio.
-  script -qec "exec nmap $(flags_for "$3") --stats-every=2s -oX '$tmp' $4" /dev/null \
+  script -qec "exec nmap $(flags_for "$3") --script=$NAME_SCRIPTS --stats-every=2s -oX '$tmp' $4" /dev/null \
     </dev/null >"$STATUS/nmap-last-output.log" 2>&1 &
   scan_pid=$!
   watch_cancel "$scan_pid" "$cancel" &

@@ -101,15 +101,20 @@ export type Incident = {
   createdAt: string
   snapshotId: string
   host: string
+  hostname?: string | null
   ports: number[]
   title: string
   severity: Severity
   score: number
   status: IncidentStatus
   niktoRun: boolean
+  /** "non previsto": nessun servizio web. "parziale": solo alcune porte controllate. */
+  niktoStatus: 'non previsto' | 'in attesa' | 'completato' | 'parziale' | 'interrotto' | 'fallito'
   nikto: NiktoFinding[]
   rawNikto?: string
   cves: CveMatch[]
+  /** false: database CVE vuoto, le CVE non sono state controllate. Assente negli incident più vecchi. */
+  cveChecked?: boolean | null
   llm: LlmReport
   notified: boolean
   /** Quando è partita la notifica email (RS-3.3). */
@@ -119,12 +124,21 @@ export type Incident = {
 }
 
 export type StageName = 'Nmap' | 'Confronto' | 'Nikto' | 'CVE' | 'LLM' | 'Notifica'
-export type StageStatus = 'ok' | 'saltata' | 'in corso' | 'errore'
+export type StageStatus = 'ok' | 'saltata' | 'in corso' | 'in risposta' | 'errore'
 
 export type PipelineStage = {
   name: StageName
   status: StageStatus
   note: string
+}
+
+/** Incident ancora in analisi: a che punto sono Nikto, CVE e LLM. */
+export type IncidentAnalysis = {
+  id: string
+  host: string
+  hostname?: string | null
+  title: string
+  stages: PipelineStage[]
 }
 
 export type PipelineRun = {
@@ -175,8 +189,17 @@ export type Settings = {
 
 export type EngineStatus = {
   container: string
-  status: 'attivo' | 'in attesa' | 'arrestato'
+  status: 'attivo' | 'in attesa' | 'da configurare' | 'arrestato'
   detail: string
+}
+
+/** Cosa si sa davvero di una porta aperta: senza incident non vuol dire sicura. */
+export type PortCheck = {
+  port: number
+  /** "non analizzata": presente dalla prima scansione. "non verificata": Nikto interrotto o fallito, o database CVE vuoto. */
+  status: 'verificata' | 'in analisi' | 'non verificata' | 'non analizzata'
+  nikto: boolean
+  severity: Severity | null
 }
 
 /** Vista sintetica di un host nell'ultimo snapshot. */
@@ -184,4 +207,5 @@ export type HostOverview = Host & HostScan & {
   lastSeen: string
   openIncidents: number
   maxSeverity: Severity | null
+  portChecks: PortCheck[]
 }

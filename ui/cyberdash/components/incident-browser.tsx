@@ -3,11 +3,13 @@
 import Link from 'next/link'
 import { useState, useTransition } from 'react'
 import { updateIncidentStatus } from '@/app/actions'
-import { formatDateTime } from '@/lib/format'
+import { formatDateTime, hostLabel } from '@/lib/format'
 import { exceedsThreshold, SEVERITY_LABEL, SEVERITY_ORDER, severityRank } from '@/lib/severity'
 import { useUrlSelection } from '@/lib/use-url-selection'
 import type { HostDiff, Incident, IncidentStatus, PipelineRun, Severity } from '@/lib/types'
+import { ActiveScans } from './active-scans'
 import { Icon } from './icon'
+import { NiktoNotice } from './nikto-notice'
 import { DiffLines, PipelineStrip, ScoreRing, SeverityPill } from './ui'
 
 export type IncidentContext = { diff: HostDiff | null; pipeline: PipelineRun }
@@ -25,17 +27,40 @@ function notificationText(incident: Incident, threshold: Severity): string {
   return exceedsThreshold(incident.severity, threshold) ? 'email in invio' : 'sotto la soglia di notifica'
 }
 
+function niktoText(incident: Incident): string {
+  switch (incident.niktoStatus) {
+    case 'completato': return `${incident.nikto.length} rilievi Nikto`
+    case 'parziale': return `${incident.nikto.length} rilievi Nikto (controllo parziale)`
+    case 'interrotto': return 'Nikto interrotto'
+    case 'fallito': return 'Nikto non riuscito'
+    case 'in attesa': return 'Nikto in attesa'
+    default: return 'Nikto non eseguito (servizio non web)'
+  }
+}
+
+/** Controlli mancanti: senza dirlo, "0 CVE" o "0 rilievi" sembrerebbero un esito positivo. */
+function missingChecks(incident: Incident): string[] {
+  const notes = []
+  if (incident.niktoStatus === 'interrotto') notes.push('Nikto è stato interrotto: i problemi del server web non sono stati controllati.')
+  if (incident.niktoStatus === 'fallito') notes.push('Nikto non è riuscito: i problemi del server web non sono stati controllati.')
+  if (incident.niktoStatus === 'parziale') notes.push('Nikto ha controllato solo alcune delle porte web.')
+  if (incident.cveChecked === false) notes.push('Il database CVE era vuoto: le vulnerabilità note non sono state controllate.')
+  if (notes.length) notes.push('Il punteggio si basa solo sui controlli eseguiti e potrebbe essere più basso del rischio reale.')
+  return notes
+}
+
 const STATUSES: IncidentStatus[] = ['aperto', 'in analisi', 'risolto']
 
 function reportText(incident: Incident): string {
   return [
     `${incident.id} — ${incident.title}`,
-    `Host: ${incident.host} · porte ${incident.ports.join(', ')} · gravità ${SEVERITY_LABEL[incident.severity]} (${incident.score}/100)`,
+    `Host: ${hostLabel(incident.host, incident.hostname)} · porte ${incident.ports.join(', ')} · gravità ${SEVERITY_LABEL[incident.severity]} (${incident.score}/100)`,
     '',
     incident.llm.riskDescription,
     '',
+    ...missingChecks(incident),
     'CVE:',
-    ...(incident.cves.length ? incident.cves.map((cve) => `- ${cve.cveId} (CVSS ${cve.cvss}) ${cve.product} ${cve.version}: ${cve.summary}`) : ['- nessuna']),
+    ...(incident.cves.length ? incident.cves.map((cve) => `- ${cve.cveId} (CVSS ${cve.cvss}) ${cve.product} ${cve.version}: ${cve.summary}`) : [incident.cveChecked === false ? '- non controllate' : '- nessuna']),
     '',
     'Azioni consigliate:',
     ...incident.llm.mitigations.map((item, index) => `${index + 1}. [${SEVERITY_LABEL[item.level]}] ${item.title}: ${item.text}`),
@@ -49,13 +74,17 @@ export function IncidentBrowser({ incidents, context, threshold }: Props) {
   const [showResolved, setShowResolved] = useState(true)
   const [copied, setCopied] = useState(false)
   const [statusError, setStatusError] = useState<string | null>(null)
+  /** Incident tornato in analisi dopo "Ripeti scansione Nikto": sparisce dall'elenco finché il report non è pronto. */
+  const [retrying, setRetrying] = useState<{ id: string; count: number }>({ id: '', count: 0 })
   const [saving, startSaving] = useTransition()
 
   const withStatus = incidents.map((incident) => ({ ...incident, status: statusOverride[incident.id] ?? incident.status }))
   const sorted = [...withStatus].sort((a, b) => Number(a.status === 'risolto') - Number(b.status === 'risolto') || severityRank(b.severity) - severityRank(a.severity))
   const visible = sorted.filter((incident) => (severityFilter === 'tutte' || incident.severity === severityFilter) && (showResolved || incident.status !== 'risolto'))
 
-  const incident = withStatus.find((item) => item.id === selectedId) ?? visible[0] ?? sorted[0]
+  const selected = withStatus.find((item) => item.id === selectedId)
+  const waitingReport = !selected && selectedId !== null && retrying.id === selectedId
+  const incident = waitingReport ? undefined : selected ?? visible[0] ?? sorted[0]
   const ctx = incident ? context[incident.id] : undefined
 
   /** Cambio di stato salvato sul backend; in caso di errore si torna allo stato precedente. */
@@ -102,6 +131,7 @@ export function IncidentBrowser({ incidents, context, threshold }: Props) {
               <span className={`status-dot ${item.status === 'risolto' ? 'offline' : item.severity}`} />
               <span className="scan-copy">
                 <strong>{item.id} · {item.host}</strong>
+                {item.hostname && <small>{item.hostname}</small>}
                 <small>{item.title}</small>
                 <small>{SEVERITY_LABEL[item.severity]} · {item.status} · {formatDateTime(item.createdAt)}</small>
               </span>
@@ -114,15 +144,16 @@ export function IncidentBrowser({ incidents, context, threshold }: Props) {
       </aside>
 
       <div className="content">
+        <ActiveScans refreshKey={String(retrying.count)} />
         {!incident ? (
-          <div className="compare-empty">Nessun incident registrato.</div>
+          <div className="compare-empty">{waitingReport ? `Nikto è ripartito su ${selectedId}: il report aggiornato compare qui a fine analisi.` : 'Nessun incident registrato.'}</div>
         ) : (
           <>
             <div className="intro">
               <div>
                 <p className="eyebrow">Incident {incident.id} · {formatDateTime(incident.createdAt)}</p>
                 <h1>{incident.title}</h1>
-                <p>Host <b>{incident.host}</b> · porta {incident.ports.join(', ')} · snapshot {incident.snapshotId} · {notificationText(incident, threshold)}</p>
+                <p>Host <b>{hostLabel(incident.host, incident.hostname)}</b> · porta {incident.ports.join(', ')} · snapshot {incident.snapshotId} · {notificationText(incident, threshold)}</p>
               </div>
               <div className="intro-tools">
                 <ScoreRing score={incident.score} large />
@@ -135,7 +166,7 @@ export function IncidentBrowser({ incidents, context, threshold }: Props) {
                   <span className={`host-icon ${incident.status === 'risolto' ? '' : 'danger'}`}><Icon name={incident.status === 'risolto' ? 'shield' : 'alert'} size={18} /></span>
                   <div>
                     <div><h2>{incident.id}</h2><SeverityPill level={incident.severity} /><span className={`live-pill ${incident.status === 'risolto' ? '' : 'warning'}`}>{incident.status}</span></div>
-                    <p>Punteggio {incident.score}/100 · {incident.cves.length} CVE · {incident.niktoRun ? `${incident.nikto.length} rilievi Nikto` : 'Nikto non eseguito (servizio non web)'}</p>
+                    <p>Punteggio {incident.score}/100 · {incident.cveChecked === false ? 'CVE non controllate' : `${incident.cves.length} CVE`} · {niktoText(incident)}</p>
                   </div>
                 </div>
                 <div className="result-actions">
@@ -153,6 +184,14 @@ export function IncidentBrowser({ incidents, context, threshold }: Props) {
                 </div>
               </header>
 
+              <NiktoNotice
+                key={incident.id}
+                incident={incident}
+                onStarted={(id) => {
+                  select(id) // l'URL lo ricorda: a fine analisi si riapre da solo
+                  setRetrying((current) => ({ id, count: current.count + 1 }))
+                }}
+              />
               {statusError && <p className="command-hint error" role="alert" style={{ margin: '10px 18px 0' }}>{statusError}</p>}
               <div className="detail-section">
                 <div className="section-heading"><div><p className="eyebrow">Valutazione dell&apos;LLM locale</p><h2>Cosa fare</h2></div></div>
@@ -175,10 +214,13 @@ export function IncidentBrowser({ incidents, context, threshold }: Props) {
               </div>
 
               <div className="detail-section">
-                <div className="section-heading"><div><p className="eyebrow">Correlazione con il database CVE</p><h2>Quanto è grave</h2></div><span className="results-count">{incident.cves.length} CVE</span></div>
+                <div className="section-heading"><div><p className="eyebrow">Correlazione con il database CVE</p><h2>Quanto è grave</h2></div><span className="results-count">{incident.cveChecked === false ? 'non controllate' : `${incident.cves.length} CVE`}</span></div>
+                {missingChecks(incident).length > 0 && (
+                  <p className="retention-note" style={{ margin: '0 0 14px' }}><Icon name="alert" size={16} /><span>{missingChecks(incident).join(' ')}</span></p>
+                )}
                 <div className="ports-table">
                   <div className="port-row cve-row table-head"><span>CVE</span><span>CVSS</span><span>DESCRIZIONE</span><span>GRAVITÀ</span></div>
-                  {incident.cves.length === 0 && <div className="port-row empty">Nessuna CVE nota per le versioni rilevate: la valutazione si basa sulla configurazione del servizio.</div>}
+                  {incident.cves.length === 0 && <div className="port-row empty">{incident.cveChecked === false ? 'CVE non controllate: importa il database con «docker compose exec backend python -m app.cve.update».' : 'Nessuna CVE nota per le versioni rilevate: la valutazione si basa sulla configurazione del servizio.'}</div>}
                   {incident.cves.map((cve) => (
                     <div className="port-row cve-row" key={cve.cveId}>
                       <span><strong>{cve.cveId}</strong></span>

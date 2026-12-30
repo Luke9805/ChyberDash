@@ -6,7 +6,7 @@ import { useState } from 'react'
 import { Brand } from './brand'
 import { Icon } from './icon'
 import { SeverityPill } from './ui'
-import { formatTime } from '@/lib/format'
+import { formatTime, hostLabel } from '@/lib/format'
 import type { EngineStatus, Incident } from '@/lib/types'
 import { logout } from '@/app/login/actions'
 
@@ -31,7 +31,8 @@ export function Topbar({ engine, alerts, openIncidents, username }: { engine: En
   const pathname = usePathname()
   const [menu, setMenu] = useState<Menu>(null)
   const toggle = (value: Menu) => setMenu((current) => (current === value ? null : value))
-  const allUp = engine.every((item) => item.status !== 'arrestato')
+  const has = (status: EngineStatus['status']) => engine.some((item) => item.status === status)
+  const problem = has('arrestato') ? '#ee8989' : has('da configurare') ? '#e0b76e' : null
 
   return (
     <header className="topbar">
@@ -54,14 +55,14 @@ export function Topbar({ engine, alerts, openIncidents, username }: { engine: En
       <div className="top-actions">
         <div className="popover">
           <button className="connection" onClick={() => toggle('engine')} aria-expanded={menu === 'engine'}>
-            <i style={allUp ? undefined : { background: '#ee8989', boxShadow: 'none' }} /> Motore locale
+            <i style={problem ? { background: problem, boxShadow: 'none' } : undefined} /> Motore locale
           </button>
           {menu === 'engine' && (
             <div className="popover-panel">
               <p className="eyebrow">Container Docker</p>
               {engine.map((item) => (
                 <div className="popover-row" key={item.container}>
-                  <span className={`status-dot ${item.status === 'attivo' ? '' : item.status === 'in attesa' ? 'warning' : 'offline'}`} />
+                  <span className={`status-dot ${item.status === 'attivo' ? '' : item.status === 'arrestato' ? 'offline' : 'warning'}`} />
                   <span><strong>{item.container}</strong><br /><small>{item.detail}</small></span>
                   <small>{item.status}</small>
                 </div>
@@ -83,7 +84,7 @@ export function Topbar({ engine, alerts, openIncidents, username }: { engine: En
               {alerts.map((incident) => (
                 <Link className="popover-row" key={incident.id} href={`/incident?id=${incident.id}`} onClick={() => setMenu(null)}>
                   <span className={`status-dot ${incident.severity}`} />
-                  <span><strong>{incident.host}</strong><br /><small>{incident.title}</small></span>
+                  <span><strong>{hostLabel(incident.host, incident.hostname)}</strong><br /><small>{incident.title}</small></span>
                   <span style={{ textAlign: 'right' }}><SeverityPill level={incident.severity} /><br /><small>{formatTime(incident.createdAt)}</small></span>
                 </Link>
               ))}

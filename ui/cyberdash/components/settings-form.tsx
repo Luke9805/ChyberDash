@@ -11,7 +11,10 @@ const CHANNEL_HINT: Record<NotifyChannel, string> = { email: 'Destinatari email'
 /** Per ora il backend invia solo email (SMTP); gli altri canali restano visibili ma non selezionabili. */
 const SUPPORTED: NotifyChannel[] = ['email']
 
+const parseSubnets = (text: string) => text.split(/[\s,]+/).filter(Boolean)
+
 export function SettingsForm({ initial }: { initial: Settings }) {
+  const [baseline, setBaseline] = useState(initial) // ultime impostazioni salvate
   const [values, setValues] = useState(initial)
   const [subnets, setSubnets] = useState(initial.targetSubnets.join('\n'))
   const [errors, setErrors] = useState<Partial<Record<keyof Settings, string>>>({})
@@ -20,6 +23,10 @@ export function SettingsForm({ initial }: { initial: Settings }) {
   const [message, setMessage] = useState<string | null>(null)
   const [testing, setTesting] = useState(false)
   const [testResult, setTestResult] = useState<TestEmailResult | null>(null)
+
+  // values.targetSubnets non segue il testo in modifica: le reti si leggono da "subnets".
+  const draft: Settings = { ...values, targetSubnets: parseSubnets(subnets) }
+  const dirty = (Object.keys(baseline) as (keyof Settings)[]).some((key) => String(draft[key]) !== String(baseline[key]))
 
   async function onTestEmail() {
     setTesting(true)
@@ -42,7 +49,7 @@ export function SettingsForm({ initial }: { initial: Settings }) {
     event.preventDefault()
     setSaving(true)
     setMessage(null)
-    const result = await saveSettings({ ...values, targetSubnets: subnets.split(/[\s,]+/).filter(Boolean) })
+    const result = await saveSettings(draft)
     setSaving(false)
     if (!result.ok) {
       setErrors(result.errors)
@@ -51,6 +58,7 @@ export function SettingsForm({ initial }: { initial: Settings }) {
     }
     setErrors({})
     // Il backend normalizza le reti (ad es. 192.168.1.7/24 → 192.168.1.0/24).
+    setBaseline(result.settings)
     setValues(result.settings)
     setSubnets(result.settings.targetSubnets.join('\n'))
     setSaved(true)
@@ -152,13 +160,23 @@ export function SettingsForm({ initial }: { initial: Settings }) {
         {message
           ? <span className="command-hint error" role="alert" style={{ margin: 0 }}>{message}</span>
           : <span className="panel-note" style={{ margin: 0 }}><Icon name="lock" size={12} /> Solo gli utenti autenticati possono modificare le soglie.</span>}
-        <button type="button" className="compare-button" onClick={() => { setValues(initial); setSubnets(initial.targetSubnets.join('\n')); setErrors({}); setMessage(null) }}>Annulla</button>
+        <button type="button" className="compare-button" onClick={() => { setValues(baseline); setSubnets(baseline.targetSubnets.join('\n')); setErrors({}); setMessage(null) }}>Annulla</button>
         <button type="submit" className="run-button" disabled={saving}>
           {saving ? <span className="spinner" /> : <Icon name="check" size={16} />} Salva impostazioni
         </button>
       </div>
 
-      {saved && <div className="toast" role="status"><Icon name="check" size={16} /> Impostazioni salvate</div>}
+      {/* Sempre visibile: sugli schermi bassi il pulsante in fondo al modulo resta fuori vista. */}
+      {dirty && (
+        <div className="toast unsaved" role="status">
+          <Icon name="alert" size={16} />
+          <span>{message ?? 'Modifiche non salvate'}</span>
+          <button type="submit" className="run-button" disabled={saving}>
+            {saving ? <span className="spinner" /> : <Icon name="check" size={16} />} Salva
+          </button>
+        </div>
+      )}
+      {saved && !dirty && <div className="toast" role="status"><Icon name="check" size={16} /> Impostazioni salvate</div>}
     </form>
   )
 }

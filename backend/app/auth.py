@@ -8,8 +8,8 @@
   rilasciati smettono di valere.
 - Dopo 5 tentativi falliti in 15 minuti l'utente viene bloccato per 15 minuti.
 
-Il primo amministratore viene creato all'avvio da ADMIN_USER e ADMIN_PASSWORD (.env), se non
-esiste ancora nessun utente. Gli altri si gestiscono con:
+Finché non esiste nessun utente, il primo amministratore si crea dalla dashboard (pagina /setup)
+oppure all'avvio da ADMIN_USER e ADMIN_PASSWORD (.env). Gli altri si gestiscono con:
     python -m app.auth create-user <nome>
     python -m app.auth set-password <nome>
 """
@@ -54,6 +54,10 @@ class AuthError(Exception):
 
 class WeakPassword(ValueError):
     pass
+
+
+class SetupDone(Exception):
+    """Esiste già un utente: la configurazione iniziale non è più disponibile."""
 
 
 # ───────────── password ─────────────
@@ -194,13 +198,14 @@ throttle = LoginThrottle()
 # ───────────── utenti ─────────────
 
 def create_user(session: Session, username: str, password: str) -> models.User:
+    """Il primo utente è l'amministratore, gli altri no."""
     username = username.strip()
     if not username or len(username) > 64:
         raise ValueError("Nome utente non valido.")
     check_password_strength(password)
     if session.exec(select(models.User).where(models.User.username == username)).first():
         raise ValueError(f"L'utente {username} esiste già.")
-    user = models.User(username=username, password_hash=hash_password(password))
+    user = models.User(username=username, password_hash=hash_password(password), is_admin=setup_required(session))
     session.add(user)
     session.commit()
     session.refresh(user)
@@ -213,18 +218,34 @@ def set_password(session: Session, user: models.User, password: str) -> None:
     session.commit()
 
 
+def setup_required(session: Session) -> bool:
+    """True finché non esiste nessun utente."""
+    return session.exec(select(func.count()).select_from(models.User)).one() == 0
+
+
+_setup_lock = threading.Lock()
+
+
+def create_first_admin(session: Session, username: str, password: str) -> models.User:
+    """Crea il primo amministratore; SetupDone se esiste già un utente."""
+    with _setup_lock:  # due richieste contemporanee non creano due amministratori
+        if not setup_required(session):
+            raise SetupDone("Configurazione iniziale già completata: accedi con le tue credenziali.")
+        return create_user(session, username, password)
+
+
 def ensure_admin(session: Session) -> None:
-    """Al primo avvio crea l'amministratore da ADMIN_USER / ADMIN_PASSWORD."""
-    if session.exec(select(func.count()).select_from(models.User)).one():
+    """Al primo avvio crea l'amministratore da ADMIN_USER / ADMIN_PASSWORD, se impostati."""
+    if not setup_required(session):
         return
     username, password = os.environ.get("ADMIN_USER", "").strip(), os.environ.get("ADMIN_PASSWORD", "")
     if not username or not password:
-        log.warning("nessun utente: impostare ADMIN_USER e ADMIN_PASSWORD nel .env e riavviare il backend")
+        log.warning("nessun utente: aprire la dashboard per creare l'amministratore (o impostare ADMIN_USER e ADMIN_PASSWORD nel .env)")
         return
     try:
         create_user(session, username, password)
     except ValueError as error:
-        log.error("amministratore non creato: %s", error)
+        log.error("amministratore non creato: %s Si può creare dalla dashboard.", error)
         return
     log.info("amministratore %s creato da ADMIN_USER/ADMIN_PASSWORD", username)
 
@@ -253,7 +274,7 @@ def main(argv: list[str] | None = None) -> int:
     with Session(engine) as session:
         if args.command == "list-users":
             for user in session.exec(select(models.User).order_by(models.User.username)):
-                print(user.username)
+                print(f"{user.username} (amministratore)" if user.is_admin else user.username)
             return 0
         if not args.username:
             parser.error("indicare il nome utente")

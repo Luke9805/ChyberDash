@@ -30,6 +30,7 @@ from .progress import Progress, nikto_progress, nmap_progress
 DATA_DIR = Path(os.environ.get("DATA_DIR", "/data"))
 PROFILES = ("rapida", "servizi", "completa")
 PERIODIC_PROFILE = "servizi"
+NIKTO_MAXTIME_S = float(os.environ.get("NIKTO_MAXTIME", "300"))  # oltre, Nikto si ferma e consegna i rilievi trovati
 SCAN_MAX_AGE_S = 3 * 3600  # durante una scansione l'heartbeat non si aggiorna: oltre questo tempo è sospetto
 
 # Id ammessi per scanner: manuali (enqueue_nmap), periodiche (scan-loop.sh) e Nikto (new_nikto_name).
@@ -110,6 +111,15 @@ def enqueue_nikto(run: models.NiktoRun, data_dir: Path = DATA_DIR) -> None:
     write_json_atomic(data_dir / "jobs" / "nikto" / f"{run.name}.json", {"host": run.host, "port": run.port, "ssl": run.ssl})
 
 
+def enqueue_nikto_runs(runs: Iterable[models.NiktoRun], data_dir: Path = DATA_DIR) -> None:
+    """Come enqueue_nikto, ma se il job non si può scrivere segna il fallimento: l'incident prosegue senza Nikto."""
+    for run in runs:
+        try:
+            enqueue_nikto(run, data_dir)
+        except OSError as error:
+            run.state, run.error, run.finished_at = "fallito", f"job non scritto: {error}", models.utcnow()
+
+
 # ───────────── scansioni attive ─────────────
 
 class UnknownScan(LookupError):
@@ -176,7 +186,7 @@ def _describe(scanner: str, scan_id: str, job: dict, status: str, data_dir: Path
     progress = Progress()
     if started is not None:
         if scanner == "nikto":
-            progress = nikto_progress(data_dir / "status" / "nikto-progress.log")
+            progress = nikto_progress(data_dir / "status" / "nikto-progress.log", (time.time() - started) / NIKTO_MAXTIME_S)
         else:
             name = scan_id.removeprefix("p")  # periodica-<profilo>-<ora>.xml, manuale-<profilo>-<id>.xml
             progress = nmap_progress(data_dir / "scans" / "incoming" / f".{kind}-{profile}-{name}.xml.tmp")

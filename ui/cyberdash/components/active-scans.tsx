@@ -2,10 +2,11 @@
 
 import { useRouter } from 'next/navigation'
 import { useCallback, useEffect, useRef, useState } from 'react'
-import { getActiveScans, stopScan } from '@/app/actions'
+import { type Activity, getActivity, stopScan } from '@/app/actions'
 import { formatDuration, PROFILE_LABEL } from '@/lib/format'
 import type { ActiveScan } from '@/lib/types'
 import { Icon } from './icon'
+import { PipelineStrip } from './ui'
 
 /** Ogni quanto chiedere l'elenco al backend: più spesso mentre c'è qualcosa in corso. */
 const ACTIVE_MS = 2000
@@ -16,38 +17,43 @@ const IMPORT_MS = 7000
 const KIND_LABEL: Record<ActiveScan['kind'], string> = { periodica: 'Periodica', manuale: 'Manuale', nikto: 'Nikto' }
 
 function detail(scan: ActiveScan, now: number): string {
-  if (scan.stopping) return 'Interruzione in corso…'
+  if (scan.stopping) return scan.kind === 'nikto' ? "Interruzione in corso… l'incident prosegue con CVE e IA" : 'Interruzione in corso…'
   if (scan.status === 'in coda') return 'In coda: parte appena lo scanner è libero'
   const elapsed = scan.startedAt ? formatDuration((now - Date.parse(scan.startedAt)) / 1000) : null
   return [scan.phase ?? 'Avvio', elapsed].filter(Boolean).join(' · ')
 }
 
 /**
- * Scansioni in corso e in coda, con avanzamento e pulsante per bloccarle. Senza scansioni attive non mostra nulla.
+ * Scansioni in corso e in coda, con avanzamento e pulsante per bloccarle, e incident in analisi con le fasi
+ * rimaste (Nikto, CVE, LLM). Se non c'è nulla in corso non mostra nulla.
  * refreshKey: quando cambia (ad es. una nuova scansione manuale) l'elenco si aggiorna subito.
  */
 export function ActiveScans({ refreshKey = '' }: { refreshKey?: string }) {
   const router = useRouter()
-  const [{ scans, now }, setList] = useState<{ scans: ActiveScan[]; now: number }>({ scans: [], now: 0 })
+  const [{ scans, analyses, now }, setList] = useState<Activity & { now: number }>({ scans: [], analyses: [], now: 0 })
   const [stopping, setStopping] = useState<string[]>([])
   const [error, setError] = useState<string | null>(null)
   const runningIds = useRef<string[]>([])
+  const analysisIds = useRef<string[]>([])
   const importTimer = useRef<number | undefined>(undefined)
 
   /** Restituisce tra quanti millisecondi richiedere l'elenco. */
   const load = useCallback(async (isCurrent: () => boolean): Promise<number> => {
-    const result = await getActiveScans()
+    const result = await getActivity()
     if (!isCurrent() || !result) return IDLE_MS // backend non raggiungibile: resta l'ultimo elenco noto
-    const active = new Set(result.map((scan) => scan.id))
+    const active = new Set(result.scans.map((scan) => scan.id))
     if (runningIds.current.some((id) => !active.has(id))) {
       // Una scansione è finita: quando il backend l'ha importata si aggiornano i dati della pagina.
       window.clearTimeout(importTimer.current)
       importTimer.current = window.setTimeout(() => router.refresh(), IMPORT_MS)
     }
-    runningIds.current = result.filter((scan) => scan.status === 'in corso').map((scan) => scan.id)
-    setList({ scans: result, now: Date.now() })
+    const analyzing = new Set(result.analyses.map((item) => item.id))
+    if (analysisIds.current.some((id) => !analyzing.has(id))) router.refresh() // analisi finita: il report è pronto
+    analysisIds.current = [...analyzing]
+    runningIds.current = result.scans.filter((scan) => scan.status === 'in corso').map((scan) => scan.id)
+    setList({ ...result, now: Date.now() })
     setStopping((current) => current.filter((id) => active.has(id)))
-    return result.length ? ACTIVE_MS : IDLE_MS
+    return result.scans.length || result.analyses.length ? ACTIVE_MS : IDLE_MS
   }, [router])
 
   useEffect(() => {
@@ -84,9 +90,9 @@ export function ActiveScans({ refreshKey = '' }: { refreshKey?: string }) {
     await load(() => true)
   }
 
-  if (scans.length === 0 && !error) return null
-
   return (
+    <>
+    {(scans.length > 0 || error) && (
     <section className="active-scans" aria-label="Scansioni in corso">
       <p className="eyebrow">Scansioni in corso</p>
       {scans.map((scan) => {
@@ -126,5 +132,18 @@ export function ActiveScans({ refreshKey = '' }: { refreshKey?: string }) {
       })}
       {error && <p className="command-hint error" role="alert">{error}</p>}
     </section>
+    )}
+    {analyses.length > 0 && (
+      <section className="active-scans" aria-label="Incident in analisi">
+        <p className="eyebrow">Incident in analisi</p>
+        {analyses.map((item) => (
+          <div className="analysis" key={item.id}>
+            <strong>{item.id} · {item.title}{item.hostname && ` · ${item.hostname}`}</strong>
+            <PipelineStrip run={item} />
+          </div>
+        ))}
+      </section>
+    )}
+    </>
   )
 }

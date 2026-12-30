@@ -58,6 +58,10 @@ def nmap_progress(partial_xml: Path) -> Progress:
     return Progress(best, label)
 
 
-def nikto_progress(log: Path) -> Progress:
+def nikto_progress(log: Path, elapsed: float = 0) -> Progress:
+    """`elapsed`: frazione del tempo massimo già usata. Nikto finisce per richieste o per tempo: conta la più avanti."""
     found = NIKTO_STATUS.findall(_read(log))
-    return Progress(min(int(found[-1]), 99) if found else None, "Analisi del servizio web")
+    if not found and elapsed < 0.05:
+        return Progress(None, "Analisi del servizio web")
+    percent = max(int(found[-1]) if found else 0, round(elapsed * 100))
+    return Progress(min(percent, 99), "Analisi del servizio web")

@@ -60,7 +60,12 @@ def ollama_status(probe, model: str) -> EngineStatusOut:
         return EngineStatusOut(container="ollama", status="attivo", detail=f"{model} caricato")
     if wanted in {_with_tag(name) for name in info.get("available", [])}:
         return EngineStatusOut(container="ollama", status="in attesa", detail=f"{model} pronto, si carica al primo incident")
-    return EngineStatusOut(container="ollama", status="arrestato", detail=f"{model} non scaricato: ollama pull {model}")
+    # Il container funziona: manca solo il modello scelto nelle Impostazioni.
+    if installed := info.get("available", []):
+        detail = f"{model} non scaricato. Installati: {', '.join(installed)} (si scelgono in Impostazioni → Modello)"
+    else:
+        detail = f"Nessun modello: docker compose run --rm ollama-pull {model}"
+    return EngineStatusOut(container="ollama", status="da configurare", detail=detail)
 
 
 def notify_status(session, mailer, settings: models.Settings) -> EngineStatusOut:

@@ -88,6 +88,9 @@ class Port(SQLModel, table=True):
 
 # ───────────── Incident ─────────────
 
+NIKTO_STOPPED = "scansione Nikto interrotta dall'utente"  # NiktoRun.error dei job bloccati dalla dashboard
+
+
 class Incident(SQLModel, table=True):
     """Pacchetto "incident" generato dal backend e valutato dall'LLM (RS-2.3)."""
 
@@ -102,19 +105,45 @@ class Incident(SQLModel, table=True):
     status: str = Field(default="aperto", index=True)  # aperto | in analisi | risolto
     nikto_run: bool = False
     raw_nikto: Optional[str] = None
+    # False: database CVE vuoto, quindi "0 CVE" non significa "nessuna vulnerabilità". None: non ancora
+    # controllato, oppure incident precedente a questo campo.
+    cve_checked: Optional[bool] = None
     notified: bool = False
     # Notifica email (RS-3.3): quando è partita, ultimo errore e tentativi falliti (vedi app/notify.py).
     notified_at: Optional[datetime] = None
     notify_error: Optional[str] = None
     notify_attempts: int = Field(default=0, sa_column_kwargs={"server_default": "0"})
+    # Analisi chiesta dall'amministratore su porte già aperte alla prima scansione: non sono servizi nuovi.
+    requested: bool = Field(default=False, sa_column_kwargs={"server_default": "0"})
     # A che punto è l'analisi: nikto (attende lo scanner) → cve → llm → completo.
     # Serve al backend per riprendere il lavoro dopo un riavvio; la dashboard mostra solo gli incident completi.
     stage: str = Field(default="completo", index=True)
 
+    # Host dell'inventario: serve solo per leggerne il nome.
+    inventory: Optional[Host] = Relationship(sa_relationship_kwargs={
+        "primaryjoin": "foreign(Incident.host) == Host.ip", "viewonly": True, "uselist": False, "lazy": "selectin",
+    })
     nikto_runs: list["NiktoRun"] = Relationship(back_populates="incident", sa_relationship_kwargs=CASCADE)
     nikto: list["NiktoFinding"] = Relationship(back_populates="incident", sa_relationship_kwargs=CASCADE)
     cves: list["CveMatch"] = Relationship(back_populates="incident", sa_relationship_kwargs=CASCADE)
     llm: Optional["LlmReport"] = Relationship(back_populates="incident", sa_relationship_kwargs={**CASCADE, "uselist": False})
+
+    @property
+    def hostname(self) -> Optional[str]:
+        return self.inventory.hostname if self.inventory else None
+
+    @property
+    def nikto_status(self) -> str:
+        """Com'è andato Nikto: la dashboard deve distinguere "non serviva" da "interrotto" o "fallito"."""
+        runs = self.nikto_runs
+        if not runs:
+            return "non previsto"  # nessun servizio web (RS-1.4)
+        if any(run.state == "in coda" for run in runs):
+            return "in attesa"
+        done = sum(run.state == "completato" for run in runs)
+        if done:
+            return "completato" if done == len(runs) else "parziale"
+        return "interrotto" if any(run.error == NIKTO_STOPPED for run in runs) else "fallito"
 
 
 class NiktoRun(SQLModel, table=True):
@@ -195,4 +224,6 @@ class User(SQLModel, table=True):
     id: Optional[int] = Field(default=None, primary_key=True)
     username: str = Field(unique=True, index=True)
     password_hash: str
+    # Solo l'amministratore può ripristinare CyberDash (app/reset.py). È il primo utente creato.
+    is_admin: bool = Field(default=False, sa_column_kwargs={"server_default": "0"})
     created_at: datetime = Field(default_factory=utcnow)

@@ -24,7 +24,7 @@ from pydantic import BaseModel, ConfigDict, Field, ValidationError
 from sqlalchemy.engine import Engine
 from sqlmodel import Session, col, select
 
-from . import models
+from . import models, reset
 from .cve import versions
 from .scoring import explain_score
 from .snapshots import known_state
@@ -144,7 +144,9 @@ def build_package(session: Session, incident: models.Incident) -> dict:
         if port.port not in incident.ports:
             continue
         old = before.get((port.port, port.protocol))
-        if old is None:
+        if incident.requested:
+            change = "nessuna: porta già aperta alla prima scansione, analisi chiesta dall'amministratore"
+        elif old is None:
             change = "nuova porta aperta"
         else:
             change = f"servizio cambiato (prima: {' '.join(filter(None, (old.service, old.product, old.version))) or 'sconosciuto'})"
@@ -162,7 +164,7 @@ def build_package(session: Session, incident: models.Incident) -> dict:
     return {
         "host": incident.host,
         "hostname": host_scan.hostname if host_scan else None,
-        "contesto": "host già presente nelle scansioni precedenti" if previous else "host mai visto prima nella rete",
+        "contesto": "host già presente nelle scansioni precedenti" if previous or incident.requested else "host mai visto prima nella rete",
         "servizi": services,
         "nikto": {
             "eseguito": incident.nikto_run,
@@ -220,7 +222,7 @@ class OllamaClient:
             raise OllamaUnavailable(f"Ollama non raggiungibile: {error}") from error
         duration = time.monotonic() - started
         if response.status_code == 404:
-            raise OllamaUnavailable(f"modello {model} non trovato: eseguire 'ollama pull {model}'")
+            raise OllamaUnavailable(f"modello {model} non trovato: eseguire 'docker compose run --rm ollama-pull {model}' o sceglierne un altro nelle Impostazioni")
         if response.status_code >= 400:
             raise OllamaUnavailable(f"Ollama ha risposto {response.status_code}: {response.text[:200]}")
 
@@ -267,17 +269,26 @@ def fallback_report(incident: models.Incident, reason: str) -> tuple[str, list[d
     mitigations.append({
         "level": incident.severity if not incident.cves else "media",
         "title": "Verificare che il servizio sia autorizzato",
-        "text": f"Le porte {ports} di {incident.host} risultano nuove o cambiate rispetto alla scansione precedente. "
-                "Se il servizio non è previsto, spegnerlo o bloccarlo sul firewall.",
+        "text": (f"Le porte {ports} di {incident.host} erano già aperte alla prima scansione. " if incident.requested
+                 else f"Le porte {ports} di {incident.host} risultano nuove o cambiate rispetto alla scansione precedente. ")
+                + "Se il servizio non è previsto, spegnerlo o bloccarlo sul firewall.",
     })
     description = (
-        f"Valutazione automatica senza LLM ({reason}). Su {incident.host} sono comparsi servizi nuovi o modificati "
+        f"Valutazione automatica senza LLM ({reason}). Su {incident.host} {'ci sono servizi esposti' if incident.requested else 'sono comparsi servizi nuovi o modificati'} "
         f"(porte {ports}); {explain_score(incident)}."
     )
     return description, mitigations[:5]
 
 
 # ───────────── worker ─────────────
+
+_answering: int | None = None
+
+
+def answering() -> int | None:
+    """Id dell'incident a cui il modello sta rispondendo in questo momento (stato "in risposta")."""
+    return _answering
+
 
 class LlmWorker:
     """Valuta un incident alla volta: una chiamata a Ollama può durare decine di secondi
@@ -298,10 +309,14 @@ class LlmWorker:
         self.retry_delays_s = retry_delays_s
         self.clock = clock
         self._attempts: dict[int, tuple[int, float]] = {}  # incident → (tentativi falliti, prossimo tentativo)
+        self._generation = reset.generation()
 
     def run_once(self) -> int | None:
         """Valuta il prossimo incident in attesa. Restituisce il suo id, o None se non c'è nulla da fare."""
         now = self.clock()
+        if self._generation != reset.generation():  # ripristino: gli id ripartono da 1
+            self._generation = reset.generation()
+            self._attempts.clear()
         with Session(self.engine) as session:
             settings = session.get(models.Settings, 1)
             model = settings.ollama_model if settings else "qwen3.5:9b"
@@ -312,7 +327,14 @@ class LlmWorker:
             incident_id = incident.id
             package = build_package(session, incident)
         # La sessione è chiusa: nessuna transazione resta aperta durante l'inferenza.
+        global _answering
+        _answering = incident_id
+        try:
+            return self._evaluate(incident_id, model, package, now)
+        finally:
+            _answering = None
 
+    def _evaluate(self, incident_id: int, model: str, package: dict, now: float) -> int:
         try:
             result = self.client.evaluate(model, package)
         except LlmError as error:
@@ -336,7 +358,9 @@ class LlmWorker:
         return incident_id
 
     def _save(self, incident_id: int, *, result: LlmResult | None = None, error: str | None = None) -> None:
-        with Session(self.engine) as session:
+        with reset.lock, Session(self.engine) as session:
+            if self._generation != reset.generation():
+                return  # l'incident valutato non esiste più: l'id può essere di uno nuovo
             incident = session.get(models.Incident, incident_id)
             if incident is None or incident.stage != "llm":
                 return  # cancellato o già valutato nel frattempo

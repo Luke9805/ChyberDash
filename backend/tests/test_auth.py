@@ -151,6 +151,35 @@ def test_admin_not_created_without_valid_environment(session, monkeypatch, caplo
     assert session.exec(select(models.User)).all() == []
 
 
+def test_setup_creates_the_first_admin_only_once(client, session):
+    assert client.get("/auth/setup").json() == {"required": True}
+    created = client.post("/auth/setup", json={"username": " luca ", "password": PASSWORD})
+    assert created.status_code == 201 and created.json()["username"] == "luca"
+    assert client.get("/hosts", headers=bearer(created.json()["token"])).status_code == 200  # già dentro
+
+    assert client.get("/auth/setup").json() == {"required": False}
+    again = client.post("/auth/setup", json={"username": "intruso", "password": PASSWORD})
+    assert again.status_code == 409 and "già completata" in again.json()["detail"]
+    assert [user.username for user in session.exec(select(models.User)).all()] == ["luca"]
+    assert login(client, username="luca").status_code == 200
+
+
+def test_setup_refuses_invalid_data(client):
+    weak = client.post("/auth/setup", json={"username": "admin", "password": "corta"})
+    assert weak.status_code == 422 and "12 caratteri" in weak.json()["detail"]
+    blank = client.post("/auth/setup", json={"username": "   ", "password": PASSWORD})
+    assert blank.status_code == 422 and blank.json()["detail"] == "Nome utente non valido."
+    assert client.get("/auth/setup").json() == {"required": True}
+
+
+def test_setup_is_closed_if_the_admin_comes_from_the_environment(client, session, monkeypatch):
+    monkeypatch.setenv("ADMIN_USER", "admin")
+    monkeypatch.setenv("ADMIN_PASSWORD", PASSWORD)
+    auth.ensure_admin(session)
+    assert client.get("/auth/setup").json() == {"required": False}
+    assert client.post("/auth/setup", json={"username": "altro", "password": PASSWORD}).status_code == 409
+
+
 def test_command_line(engine, monkeypatch, capsys):
     import app.db
 
@@ -182,7 +211,7 @@ def test_login_flow(client, admin):
     assert body["username"] == "admin"
     expires = datetime.fromisoformat(body["expiresAt"].replace("Z", "+00:00"))
     assert timedelta(hours=7) < expires - datetime.now(timezone.utc) <= timedelta(hours=8)
-    assert client.get("/auth/me", headers=bearer(body["token"])).json() == {"username": "admin"}
+    assert client.get("/auth/me", headers=bearer(body["token"])).json() == {"username": "admin", "isAdmin": True}
     assert client.get("/hosts", headers=bearer(body["token"])).status_code == 200
 
 

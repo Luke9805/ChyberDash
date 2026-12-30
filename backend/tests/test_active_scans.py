@@ -68,6 +68,8 @@ def test_nikto_progress(tmp_path):
     assert nikto_progress(log).percent is None
     write(log, "- STATUS: Completed 500 requests (~7% complete, 40 seconds left)\n- STATUS: Completed 1000 requests (~14% complete, 30 seconds left)\n")
     assert nikto_progress(log).percent == 14
+    assert nikto_progress(log, 0.8).percent == 80  # dispositivo lento: finirà per limite di tempo
+    assert nikto_progress(log, 1.2).percent == 99
 
 
 # ───────────── elenco ─────────────
@@ -81,7 +83,7 @@ def test_active_scans_of_every_kind(client, data):
     write(data / "scans" / "incoming" / ".periodica-servizi-1700000000.xml.tmp", task("SYN Stealth Scan", 50))
     job(data, "nmap", f"{MANUAL}.json", target="172.30.99.10", profile="rapida")
     job(data, "nikto", f"{NIKTO}.running", host="172.30.99.10", port=8080, ssl=False)
-    running(data, "nikto", id=NIKTO, kind="nikto", target="172.30.99.10:8080")
+    running(data, "nikto", id=NIKTO, kind="nikto", target="172.30.99.10:8080", started=int(time.time()))
     write(data / "status" / "nikto-progress.log", "- STATUS: Completed 500 requests (~7% complete, 40 seconds left)\n")
 
     periodic, nikto, queued = client.get("/scans").json()

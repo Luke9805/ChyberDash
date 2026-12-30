@@ -134,15 +134,18 @@ class IncidentOut(ApiModel):
     created_at: UtcDatetime
     snapshot_id: str
     host: str
+    hostname: Optional[str] = None
     ports: list[int]
     title: str
     severity: Severity
     score: int = Field(ge=0, le=100)
     status: IncidentStatus
     nikto_run: bool
+    nikto_status: Literal["non previsto", "in attesa", "completato", "parziale", "interrotto", "fallito"]
     nikto: list[NiktoFindingOut]
     raw_nikto: Optional[str] = None
     cves: list[CveMatchOut]
+    cve_checked: Optional[bool] = None  # False: database CVE vuoto al momento dell'analisi
     llm: Optional[LlmReportOut] = None  # None finché Ollama non ha risposto
     notified: bool
     notified_at: Optional[UtcDatetime] = None
@@ -200,6 +203,17 @@ class SettingsSchema(ApiModel):
 
 # ───────────── Viste composte per la dashboard ─────────────
 
+class PortCheckOut(ApiModel):
+    """Cosa si sa davvero di una porta aperta: "nessun incident" non vuol dire "sicura"."""
+
+    port: int
+    # non analizzata: presente dalla prima scansione, mai passata dalla pipeline.
+    # non verificata: Nikto interrotto o fallito, oppure database CVE vuoto.
+    status: Literal["verificata", "in analisi", "non verificata", "non analizzata"]
+    nikto: bool  # Nikto ha controllato questa porta
+    severity: Optional[Severity] = None  # dell'incident più recente sulla porta, se non è risolto
+
+
 class HostOverviewOut(ApiModel):
     """HostOverview della dashboard: Host + ultima HostScan + riepilogo degli incident."""
 
@@ -212,6 +226,7 @@ class HostOverviewOut(ApiModel):
     last_seen: UtcDatetime
     open_incidents: int
     max_severity: Optional[Severity] = None
+    port_checks: list[PortCheckOut]  # una voce per ogni porta di `ports`
 
 
 class HostRoleIn(ApiModel):
@@ -244,13 +259,23 @@ class SnapshotDiffOut(ApiModel):
 
 
 StageName = Literal["Nmap", "Confronto", "Nikto", "CVE", "LLM", "Notifica"]
-StageStatus = Literal["ok", "saltata", "in corso", "errore"]
+StageStatus = Literal["ok", "saltata", "in corso", "in risposta", "errore"]  # in risposta: solo LLM
 
 
 class PipelineStageOut(ApiModel):
     name: StageName
     status: StageStatus
     note: str
+
+
+class IncidentAnalysisOut(ApiModel):
+    """Incident non ancora completo: a che punto sono Nikto, CVE e LLM."""
+
+    id: str
+    host: str
+    hostname: Optional[str] = None
+    title: str
+    stages: list[PipelineStageOut]
 
 
 class PipelineRunOut(ApiModel):
@@ -268,7 +293,7 @@ class HistoryEntryOut(ApiModel):
 
 class EngineStatusOut(ApiModel):
     container: str
-    status: Literal["attivo", "in attesa", "arrestato"]
+    status: Literal["attivo", "in attesa", "da configurare", "arrestato"]
     detail: str
 
 

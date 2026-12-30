@@ -26,7 +26,13 @@ JOBS="$DATA/jobs/nikto"
 OUT="$DATA/scans/nikto"
 STATUS="$DATA/status"
 POLL=${POLL_SECONDS:-5}
-MAXTIME=${NIKTO_MAXTIME:-600}
+MAXTIME=${NIKTO_MAXTIME:-300}
+# Nikto fa una richiesta alla volta: con tutte le categorie sono circa 7.400, cioè 20 minuti su un dispositivo
+# lento. "x..." esclude le prove su vecchie applicazioni PHP/CGI (inclusione remota, XSS, SQL injection, comandi...):
+# ne restano circa 3.600, su file esposti, configurazione, informazioni, accessi e console. "tutte" non esclude nulla.
+TUNING=${NIKTO_TUNING:-x0456789cd}
+case "$TUNING" in *[!0-9a-ex]*) TUNING="" ;; esac # anche "tutte"
+REQUEST_TIMEOUT=4 # secondi per richiesta (default di Nikto: 10): su una LAN chi non risponde in 4 s non risponde
 
 mkdir -p "$JOBS/done" "$JOBS/failed" "$JOBS/cancelled" "$OUT" "$STATUS"
 
@@ -98,7 +104,7 @@ run_job() {
   heartbeat "scansione $host:$port" "$(jq -cn --arg id "$id" --arg target "$host:$port" --argjson started "$(date +%s)" \
     '{id: $id, kind: "nikto", target: $target, started: $started}')"
   log "job $id: $host:$port ($ssl_flag)"
-  nikto.pl -h "$host" -p "$port" "$ssl_flag" -maxtime "${MAXTIME}s" -nointeractive -Display P \
+  nikto.pl -h "$host" -p "$port" "$ssl_flag" -maxtime "${MAXTIME}s" -timeout "$REQUEST_TIMEOUT" ${TUNING:+-Tuning "$TUNING"} -nointeractive -Display P \
     -Format xml -output "$tmp" </dev/null >"$STATUS/nikto-progress.log" 2>"$STATUS/nikto-last-error.log" &
   scan_pid=$!
   watch_cancel "$scan_pid" "$cancel" &

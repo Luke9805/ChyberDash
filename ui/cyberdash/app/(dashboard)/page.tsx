@@ -1,7 +1,7 @@
 import Link from 'next/link'
 import { ActiveScans } from '@/components/active-scans'
 import { Icon } from '@/components/icon'
-import { DiffLines, PipelineStrip, ScoreRing, SeverityPill } from '@/components/ui'
+import { DiffLines, hostCheck, PipelineStrip, RiskPill, ScoreRing, SeverityPill } from '@/components/ui'
 import { getHistory, getHosts, getIncidents, getSettings } from '@/lib/api'
 import { formatDateTime, formatTime } from '@/lib/format'
 import { SEVERITY_ORDER, severityRank } from '@/lib/severity'
@@ -126,7 +126,7 @@ export default async function OverviewPage() {
                 <ScoreRing score={incident.score} />
                 <div>
                   <strong>{incident.title}</strong>
-                  <small><span className="mono">{incident.host}:{incident.ports.join(',')}</span> · {incident.id} · {incident.llm.mitigations[0]?.title}</small>
+                  <small><span className="mono">{incident.host}:{incident.ports.join(',')}</span>{incident.hostname && ` · ${incident.hostname}`} · {incident.id} · {incident.llm.mitigations[0]?.title}</small>
                 </div>
                 <SeverityPill level={incident.severity} />
                 <Icon name="chevron" size={15} />
@@ -169,7 +169,7 @@ export default async function OverviewPage() {
                   <br />
                   <small>{host.status === 'offline' ? `Offline · visto il ${formatDateTime(host.lastSeen)}` : `${host.ports.length} porte aperte${host.role ? ` · ${host.role}` : ''}`}</small>
                 </span>
-                <SeverityPill level={host.maxSeverity} />
+                <RiskPill severity={host.maxSeverity} status={hostCheck(host)} />
               </Link>
             ))}
           </div>

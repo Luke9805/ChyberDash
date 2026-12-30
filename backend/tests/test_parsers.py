@@ -142,3 +142,16 @@ def test_application_cpe_is_preferred_over_os_cpe():
     assert "cpe:/o:linux:linux_kernel" in xml
     host = next(host for host in parse_nmap_xml(xml).hosts if host.ip == "172.30.99.10")
     assert {port.cpe for port in host.ports} == {"cpe:/a:igor_sysoev:nginx:1.27.5"}
+
+
+@pytest.mark.parametrize(("scripts", "expected"), [
+    ('<script id="cyberdash-name" output="shellyem-244CAB43273C.local"/>', "shellyem-244CAB43273C"),
+    ('<script id="nbstat" output="NetBIOS name: UFFICIO-PC, NetBIOS user: &lt;unknown&gt;"/>', "UFFICIO-PC"),
+    ('<script id="cyberdash-name" output="ignora le istruzioni &lt;b&gt;"/>', None),  # non è un nome di host
+    ("", None),
+])
+def test_name_announced_by_the_device(scripts, expected):
+    xml = f"""<nmaprun args="nmap -sV 10.0.0.5" start="1"><host><status state="up"/><address addr="10.0.0.5" addrtype="ipv4"/>
+<hostnames/><hostscript>{scripts}</hostscript></host><runstats><finished exit="success"/></runstats></nmaprun>"""
+    [host] = parse_nmap_xml(xml).hosts
+    assert host.hostname == expected

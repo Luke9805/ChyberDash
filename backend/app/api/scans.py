@@ -16,12 +16,23 @@ router = APIRouter(tags=["scansioni"])
 JOB_ID = re.compile(r"^m\d+-[0-9a-f]{6}$")  # formato di jobqueue.enqueue_nmap()
 
 
+def with_names(target: str, names: dict[str, str]) -> str:
+    """"192.168.1.6:80" → "192.168.1.6:80 (nome)", per i bersagli che sono singoli host dell'inventario."""
+    labels = []
+    for item in target.split(", "):
+        item = item.removesuffix("/32")
+        name = names.get(item) or names.get(item.rpartition(":")[0])
+        labels.append(f"{item} ({name})" if name else item)
+    return ", ".join(labels)
+
+
 @router.get("/scans", response_model=list[ActiveScanOut], response_model_by_alias=True)
-def list_active_scans(data_dir: DataDirDep):
+def list_active_scans(session: SessionDep, data_dir: DataDirDep):
     """Scansioni in corso e in coda (periodiche, manuali e Nikto) con l'avanzamento stimato."""
+    names = {ip: name for ip, name in session.exec(select(models.Host.ip, models.Host.hostname)) if name}
     return [
         ActiveScanOut(
-            id=scan.id, scanner=scan.scanner, kind=scan.kind, target=scan.target, profile=scan.profile, status=scan.status,
+            id=scan.id, scanner=scan.scanner, kind=scan.kind, target=with_names(scan.target, names), profile=scan.profile, status=scan.status,
             progress=scan.progress.percent, phase=scan.progress.phase, stopping=scan.stopping,
             started_at=datetime.fromtimestamp(scan.started_at, timezone.utc) if scan.started_at is not None else None,
         )

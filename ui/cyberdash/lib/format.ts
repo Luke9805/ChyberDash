@@ -33,6 +33,11 @@ const pad = (value: string, size: number) => value.padEnd(size, ' ')
 export const portVersion = (port: Port) => [port.product, port.version].filter(Boolean).join(' ')
 
 /** Ricostruisce l'output testuale di Nmap per un host (vista "Output grezzo"). */
+/** "192.168.1.6 · nome", o solo l'IP se il nome non è noto. */
+export function hostLabel(ip: string, hostname?: string | null): string {
+  return hostname ? `${ip} · ${hostname}` : ip
+}
+
 export function nmapOutput(snapshot: Snapshot, scan: HostScan, hostname?: string): string {
   const header = `Starting Nmap 7.95 ( https://nmap.org ) at ${formatDateTime(snapshot.takenAt)}
 Nmap scan report for ${hostname ? `${hostname} (${scan.ip})` : scan.ip}`

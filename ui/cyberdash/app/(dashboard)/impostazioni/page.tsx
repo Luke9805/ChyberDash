@@ -1,4 +1,5 @@
 import { PasswordForm } from '@/components/password-form'
+import { ResetForm } from '@/components/reset-form'
 import { SettingsForm } from '@/components/settings-form'
 import { getSettings } from '@/lib/api'
 import { getCurrentUser } from '@/lib/auth'
@@ -16,6 +17,7 @@ export default async function SettingsPage() {
       </div>
       <SettingsForm initial={settings} />
       <PasswordForm username={user.username} />
+      {user.isAdmin && <ResetForm username={user.username} />}
     </div>
   )
 }

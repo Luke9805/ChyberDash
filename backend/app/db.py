@@ -10,7 +10,7 @@ from collections.abc import Iterator
 
 from sqlalchemy import event, inspect, text
 from sqlalchemy.engine import Engine
-from sqlmodel import Session, SQLModel, create_engine
+from sqlmodel import Session, SQLModel, create_engine, select
 
 from . import models  # noqa: F401  (registra le tabelle nei metadata)
 
@@ -76,14 +76,23 @@ def add_missing_columns(target: Engine) -> list[str]:
     return added
 
 
+def default_settings() -> models.Settings:
+    """Impostazioni iniziali. Il modello viene dal .env (OLLAMA_MODEL); poi si cambia dalla dashboard."""
+    return models.Settings(id=1, ollama_model=os.environ.get("OLLAMA_MODEL", models.Settings().ollama_model))
+
+
 def init_db(target: Engine = engine) -> None:
     """Crea le tabelle mancanti, aggiunge le colonne nuove e la riga delle impostazioni di default."""
     SQLModel.metadata.create_all(target)
-    add_missing_columns(target)
+    added = add_missing_columns(target)
     with Session(target) as session:
+        if "user.is_admin" in added:  # database precedente ai ruoli: l'amministratore è il primo utente creato
+            first = session.exec(select(models.User).order_by(models.User.id)).first()
+            if first is not None:
+                first.is_admin = True
+                session.commit()
         if session.get(models.Settings, 1) is None:
-            # Il modello iniziale viene dal .env (OLLAMA_MODEL); poi si cambia dalle impostazioni.
-            session.add(models.Settings(id=1, ollama_model=os.environ.get("OLLAMA_MODEL", models.Settings().ollama_model)))
+            session.add(default_settings())
             session.commit()
 
 

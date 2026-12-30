@@ -64,7 +64,7 @@ def require_user(
     session: Annotated[Session, Depends(get_session)],
     credentials: Annotated[HTTPAuthorizationCredentials | None, Depends(bearer)],
 ) -> models.User:
-    """Tutte le API tranne /health e /auth/login richiedono il token rilasciato dal login (RS-3.1)."""
+    """Tutte le API tranne /health, /auth/login e /auth/setup richiedono il token rilasciato dal login (RS-3.1)."""
     challenge = {"WWW-Authenticate": "Bearer"}
     if credentials is None:
         raise HTTPException(401, "Accesso richiesto", headers=challenge)

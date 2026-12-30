@@ -33,7 +33,7 @@ from zoneinfo import ZoneInfo, ZoneInfoNotFoundError
 from sqlalchemy.engine import Engine
 from sqlmodel import Session, col, select
 
-from . import models
+from . import models, reset
 from .schemas import incident_code, snapshot_code
 from .severity import SEVERITY_ORDER, exceeds_threshold
 
@@ -300,9 +300,13 @@ class Notifier:
         self.clock = clock
         self.now = now
         self._next_try: dict[int, float] = {}
+        self._generation = reset.generation()
 
     def run_once(self) -> int | None:
         """Invia la prossima notifica dovuta. Restituisce l'id dell'incident tentato, o None."""
+        if self._generation != reset.generation():  # ripristino: gli id ripartono da 1
+            self._generation = reset.generation()
+            self._next_try.clear()
         with Session(self.engine) as session:
             settings = session.get(models.Settings, 1)
             if settings is None:
@@ -347,9 +351,9 @@ class Notifier:
             self._save_failure(incident_id, str(error), now)
             return incident_id
         self._next_try.pop(incident_id, None)
-        with Session(self.engine) as session:
+        with reset.lock, Session(self.engine) as session:
             incident = session.get(models.Incident, incident_id)
-            if incident is not None:
+            if incident is not None and self._generation == reset.generation():
                 incident.notified = True
                 incident.notified_at = self.now()
                 incident.notify_error = None
@@ -359,9 +363,9 @@ class Notifier:
 
     def _save_failure(self, incident_id: int, error: str, now: float) -> None:
         error = error if error.endswith((".", "!", "?")) else error + "."
-        with Session(self.engine) as session:
+        with reset.lock, Session(self.engine) as session:
             incident = session.get(models.Incident, incident_id)
-            if incident is None:
+            if incident is None or self._generation != reset.generation():
                 return
             incident.notify_attempts += 1
             attempts = incident.notify_attempts

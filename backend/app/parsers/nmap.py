@@ -8,6 +8,7 @@ Note sul formato, verificate su scansioni reali (Nmap 7.95):
   serve al confronto, perché una porta non controllata non si può considerare chiusa.
 """
 
+import re
 from datetime import datetime, timezone
 from pathlib import Path
 
@@ -19,6 +20,9 @@ from ..domain import HostInfo, NmapScan, PortInfo
 # Stati di porta che consideriamo "esposti". closed/filtered non vengono salvati:
 # il confronto tra snapshot ragiona sulle porte aperte.
 OPEN_STATES = {"open"}
+
+HOST_NAME = re.compile(r"[A-Za-z0-9](?:[A-Za-z0-9._-]{0,62})")
+NETBIOS_NAME = re.compile(r"NetBIOS name: ([^,\s]+)")
 
 
 class NmapParseError(ValueError):
@@ -79,6 +83,7 @@ def _parse_host(element) -> HostInfo | None:
         # Preferisce il nome indicato dall'utente a quello ricavato dal DNS inverso.
         user = [name for name in names if name.get("type") == "user"]
         hostname = (user or names)[0].get("name")
+    hostname = hostname or _announced_name(element)
 
     latency_ms = None
     times = element.find("times")
@@ -87,6 +92,20 @@ def _parse_host(element) -> HostInfo | None:
 
     ports = [port for node in element.findall("ports/port") if (port := _parse_port(node)) is not None]
     return HostInfo(ip=address.get("addr"), status="online" if up else "offline", hostname=hostname, latency_ms=latency_ms, ports=ports)
+
+
+def _announced_name(element) -> str | None:
+    """Nome con cui l'host si annuncia: mDNS (scanner-nmap/scripts/cyberdash-name.nse) o NetBIOS (nbstat).
+
+    Lo sceglie il dispositivo, quindi si accettano solo i caratteri di un nome di host.
+    """
+    outputs = {node.get("id"): node.get("output", "") for node in element.findall("hostscript/script")}
+    netbios = NETBIOS_NAME.search(outputs.get("nbstat", ""))
+    for name in (outputs.get("cyberdash-name", "").strip(), netbios.group(1) if netbios else ""):
+        name = name.rstrip(".").removesuffix(".local")
+        if HOST_NAME.fullmatch(name):
+            return name
+    return None
 
 
 def _parse_port(node) -> PortInfo | None:

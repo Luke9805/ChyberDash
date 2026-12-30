@@ -8,10 +8,11 @@ import { formatDateTime, formatLatency, nmapOutput, PROFILE_LABEL, portVersion }
 import { SEVERITY_LABEL } from '@/lib/severity'
 import { useUrlSelection } from '@/lib/use-url-selection'
 import type { HistoryEntry } from '@/lib/api'
-import type { HostDiff, HostOverview, HostScan, Incident, ScanJob, ScanProfile, Snapshot } from '@/lib/types'
+import type { HostDiff, HostOverview, HostScan, Incident, PortCheck, ScanJob, ScanProfile, Snapshot } from '@/lib/types'
 import { ActiveScans } from './active-scans'
 import { Icon } from './icon'
-import { DiffLines, ScoreRing, SeverityPill } from './ui'
+import { BaselineNotice, NiktoNotice, niktoIncomplete } from './nikto-notice'
+import { DiffLines, hostCheck, isUnverified, RiskPill, ScoreRing } from './ui'
 
 type Props = {
   hosts: HostOverview[]
@@ -45,6 +46,7 @@ export function ScanWorkspace({ hosts, snapshots, incidents, history: historyEnt
   const [target, setTarget] = useState('')
   const [profile, setProfile] = useState<ScanProfile>('servizi')
   const [submitting, setSubmitting] = useState(false)
+  const [niktoRetries, setNiktoRetries] = useState(0)
   const [job, setJob] = useState<ScanJob | null>(null)
   const [scanError, setScanError] = useState<string | null>(null)
   const running = submitting || isActive(job)
@@ -93,7 +95,13 @@ export function ScanWorkspace({ hosts, snapshots, incidents, history: historyEnt
 
   const hostIncidents = incidents.filter((incident) => incident.host === selectedIp)
   const incident = hostIncidents.find((item) => item.status !== 'risolto')
-  const portSeverity = (port: number) => (incident?.ports.includes(port) ? incident.severity : null)
+  const checks = new Map(host?.portChecks.map((check) => [check.port, check]))
+  const portsWith = (status: PortCheck['status']) => host?.portChecks.filter((check) => check.status === status).map((check) => check.port) ?? []
+  const unverified = portsWith('non verificata')
+  const niktoMissing = hostIncidents.find((item) => niktoIncomplete(item) && item.ports.some((port) => unverified.includes(port)))
+  const analyzing = portsWith('in analisi')
+  const neverAnalyzed = portsWith('non analizzata')
+  const riskUnknown = incident ? isUnverified(incident.severity, unverified.some((port) => incident.ports.includes(port)) ? 'non verificata' : 'verificata') : false
   const rawNmap = latest && host ? nmapOutput(latest.snapshot, latest.scan, host.hostname) : ''
   const rawNikto = incident?.rawNikto
   const output = terminalTab === 'nikto' && rawNikto ? rawNikto : rawNmap
@@ -194,7 +202,8 @@ export function ScanWorkspace({ hosts, snapshots, incidents, history: historyEnt
       <form className="command-card" onSubmit={onRunScan}>
         <div className="target-field">
           <span className="prompt">›</span>
-          <input ref={inputRef} value={target} onChange={(e) => setTarget(e.target.value)} placeholder={selectedIp ? `IP, rete CIDR o hostname (vuoto = ${selectedIp})` : 'IP, rete CIDR o hostname, ad es. 192.168.1.0/24'} aria-label="Host da scansionare" />
+          <input ref={inputRef} value={target} onChange={(e) => setTarget(e.target.value)} placeholder={selectedIp ? `IP, rete CIDR o hostname (vuoto = ${selectedIp})` : 'IP, rete CIDR o hostname, ad es. 192.168.1.0/24'} aria-label="Host da scansionare" list="host-noti" />
+          <datalist id="host-noti">{hosts.map((item) => <option key={item.ip} value={item.ip}>{item.hostname}</option>)}</datalist>
           <select value={profile} onChange={(e) => setProfile(e.target.value as ScanProfile)} aria-label="Profilo di scansione">
             {(Object.keys(PROFILE_LABEL) as ScanProfile[]).map((key) => <option key={key} value={key}>{PROFILE_LABEL[key]}</option>)}
           </select>
@@ -207,7 +216,7 @@ export function ScanWorkspace({ hosts, snapshots, incidents, history: historyEnt
         <span>{scanError ?? (job ? jobMessage(job) : 'Lo snapshot manuale viene confrontato con il precedente come quelli periodici.')}</span>
         <span>Solo reti autorizzate</span>
       </p>
-      <ActiveScans refreshKey={job ? `${job.id} ${job.status}` : ''} />
+      <ActiveScans refreshKey={`${job?.id} ${job?.status} ${niktoRetries}`} />
     </>
   )
 
@@ -258,7 +267,7 @@ export function ScanWorkspace({ hosts, snapshots, incidents, history: historyEnt
             <div className="scan-list">
               {hosts.map((item) => (
                 <button key={item.ip} onClick={() => selectHost(item.ip)} className={`scan-item ${selectedIp === item.ip ? 'active' : ''}`} aria-current={selectedIp === item.ip}>
-                  <span className={`status-dot ${item.maxSeverity ?? item.status}`} />
+                  <span className={`status-dot ${item.status !== 'offline' && isUnverified(item.maxSeverity, hostCheck(item)) ? 'warning' : item.maxSeverity ?? item.status}`} />
                   <span className="scan-copy">
                     <strong>{item.ip}</strong>
                     <small>{item.hostname ?? item.role} · {item.status === 'offline' ? 'offline' : `${item.ports.length} porte aperte`}</small>
@@ -364,7 +373,7 @@ export function ScanWorkspace({ hosts, snapshots, incidents, history: historyEnt
                   {scan.ports.map((port) => {
                     const isNew = diff?.added.some((item) => item.port === port.port)
                     const isChanged = diff?.changed.some((item) => item.after.port === port.port)
-                    const niktoChecked = incident?.niktoRun && incident.ports.includes(port.port)
+                    const check = checks.get(port.port)
                     return (
                       <div className="port-row" key={port.port}>
                         <span><strong>{port.port}</strong><small>/{port.protocol}</small></span>
@@ -372,10 +381,10 @@ export function ScanWorkspace({ hosts, snapshots, incidents, history: historyEnt
                           {port.service}<small className="state-label">{port.state}</small>
                           {isNew && <em className="tag new">nuova</em>}
                           {isChanged && <em className="tag changed">modificata</em>}
-                          {niktoChecked && <em className="tag nikto">nikto</em>}
+                          {check?.nikto && <em className="tag nikto">nikto</em>}
                         </span>
                         <span className="version">{portVersion(port) || '—'}</span>
-                        <span><SeverityPill level={portSeverity(port.port)} /></span>
+                        <span><RiskPill severity={check?.severity ?? null} status={check?.status ?? 'non analizzata'} /></span>
                       </div>
                     )
                   })}
@@ -389,13 +398,21 @@ export function ScanWorkspace({ hosts, snapshots, incidents, history: historyEnt
               </div>
 
               <aside className="security-panel">
+                {niktoMissing && <NiktoNotice key={niktoMissing.id} incident={niktoMissing} onStarted={() => setNiktoRetries((count) => count + 1)} />}
+                {neverAnalyzed.length > 0 && scan.status !== 'offline' && <BaselineNotice key={host.ip} ip={host.ip} ports={neverAnalyzed} onStarted={() => setNiktoRetries((count) => count + 1)} />}
+                {unverified.length > 0 && !niktoMissing && (
+                  <p className="retention-note" style={{ margin: '0 0 14px' }}>
+                    <Icon name="alert" size={16} />
+                    <span>Controlli incompleti ({unverified.length === 1 ? 'porta' : 'porte'} {unverified.join(', ')}): il database CVE era vuoto, quindi le vulnerabilità note non sono state controllate.</span>
+                  </p>
+                )}
                 {incident ? (
                   <>
                     <div className="criticality">
                       <div>
                         <p className="eyebrow">Punteggio di criticità</p>
-                        <strong className={`text-${incident.severity}`}>{incident.score}<small>/100</small></strong>
-                        <span className={`text-${incident.severity}`}>Rischio {SEVERITY_LABEL[incident.severity].toLowerCase()}</span>
+                        <strong className={`text-${riskUnknown ? 'media' : incident.severity}`}>{incident.score}<small>/100</small></strong>
+                        <span className={`text-${riskUnknown ? 'media' : incident.severity}`}>{riskUnknown ? 'Rischio non verificato' : `Rischio ${SEVERITY_LABEL[incident.severity].toLowerCase()}`}</span>
                       </div>
                       <ScoreRing score={incident.score} />
                     </div>
@@ -415,13 +432,17 @@ export function ScanWorkspace({ hosts, snapshots, incidents, history: historyEnt
                     <div className="criticality">
                       <div>
                         <p className="eyebrow">Punteggio di criticità</p>
-                        <strong className="text-bassa">—</strong>
-                        <span className="text-bassa">Nessun incident aperto</span>
+                        <strong>—</strong>
+                        <span>{analyzing.length > 0 ? 'Analisi in corso' : 'Nessun incident aperto'}</span>
                       </div>
                       <span className="host-icon"><Icon name="shield" size={20} /></span>
                     </div>
                     <p className="panel-note">
-                      Nessuna nuova porta o servizio modificato da analizzare: Nikto, la correlazione CVE e l&apos;LLM non vengono eseguiti finché la configurazione dell&apos;host resta invariata.
+                      {analyzing.length > 0
+                        ? `Analisi in corso (${analyzing.length === 1 ? 'porta' : 'porte'} ${analyzing.join(', ')}): l'esito arriva con il report dell'LLM.`
+                        : neverAnalyzed.length > 0
+                        ? "Il punteggio arriva dopo l'analisi delle porte."
+                        : "Nessuna nuova porta o servizio modificato da analizzare: Nikto, la correlazione CVE e l'LLM non vengono eseguiti finché la configurazione dell'host resta invariata."}
                     </p>
                     {hostIncidents.length > 0 && (
                       <p className="panel-note">Incident già risolti su questo host: {hostIncidents.map((item) => <Link key={item.id} className="text-link" href={`/incident?id=${item.id}`}>{item.id} </Link>)}</p>

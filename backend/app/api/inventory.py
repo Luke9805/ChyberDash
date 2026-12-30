@@ -1,17 +1,21 @@
 """Host, snapshot e storico delle scansioni (pagine Panoramica, Scansioni e Storico)."""
 
 import ipaddress
+from datetime import timedelta
 from typing import Annotated
 
 from fastapi import APIRouter, HTTPException, Query
 
-from .. import models
-from ..snapshots import history_diffs
+from .. import jobqueue, models, reset
+from ..models import utcnow
+from ..pipeline import AnalysisTarget
+from ..snapshots import history_diffs, latest_scans_before, to_port_info
+from ..watcher import incident_title
 from sqlmodel import col, select
 
-from ..schemas import HistoryEntryOut, HostOut, HostOverviewOut, HostRoleIn, IncidentOut, SnapshotOut, parse_code
-from .deps import SessionDep
-from .views import SNAPSHOT_LOAD, diff_out, hosts_overview, incidents_by_snapshot, most_severe, pipeline_out, snapshots_query
+from ..schemas import HistoryEntryOut, IncidentAnalysisOut, HostOut, HostOverviewOut, HostRoleIn, IncidentOut, SnapshotOut, parse_code
+from .deps import DataDirDep, SessionDep
+from .views import SNAPSHOT_LOAD, analysis_out, diff_out, hosts_overview, incidents_by_snapshot, most_severe, pipeline_out, port_check, snapshots_query
 
 router = APIRouter()
 
@@ -36,6 +40,37 @@ def update_host(ip: str, body: HostRoleIn, session: SessionDep):
     session.commit()
     session.refresh(host)
     return HostOut.model_validate(host)
+
+
+@router.post("/hosts/{ip}/analyze", status_code=202, response_model=IncidentAnalysisOut, response_model_by_alias=True, tags=["host"])
+def analyze_host(ip: str, session: SessionDep, data_dir: DataDirDep):
+    """Analizza le porte mai passate da Nikto, CVE e LLM perché già aperte alla prima scansione (la baseline)."""
+    with reset.lock:
+        scan = latest_scans_before(session, [ip], utcnow() + timedelta(days=1)).get(ip)
+        if scan is None:
+            raise HTTPException(404, f"Host {ip} non presente nell'inventario")
+        if scan.status != "online":
+            raise HTTPException(409, "L'host è offline: riprova quando risponde.")
+        try:  # le reti autorizzate possono essere cambiate nel frattempo (RNF-5)
+            jobqueue.authorize_target(ip, session.get(models.Settings, 1).target_subnets)
+        except jobqueue.UnauthorizedTarget as error:
+            raise HTTPException(422, f"{error}.") from error
+        known = session.exec(select(models.Incident).where(models.Incident.host == ip).order_by(col(models.Incident.id))).all()
+        ports = [to_port_info(port) for port in scan.ports if port_check(port, known).status == "non analizzata"]
+        if not ports:
+            raise HTTPException(409, "Tutte le porte di questo host sono già state analizzate.")
+        web = [port for port in ports if port.is_web]
+        incident = models.Incident(
+            snapshot_id=scan.snapshot_id, host=ip, ports=sorted({port.port for port in ports}), requested=True,
+            title=incident_title(ip, [AnalysisTarget(host=ip, port=port, via_nikto=port.is_web) for port in ports], requested=True),
+            severity="bassa", stage="nikto" if web else "cve",  # gravità provvisoria, come nel watcher
+        )
+        incident.nikto_runs = [models.NiktoRun(name=jobqueue.new_nikto_name(), host=ip, port=port.port, ssl=port.uses_tls) for port in web]
+        session.add(incident)
+        session.commit()  # prima del job: lo scanner non deve trovare incident inesistenti
+        jobqueue.enqueue_nikto_runs(incident.nikto_runs, data_dir)
+        session.commit()
+        return analysis_out(incident)
 
 
 @router.get("/snapshots", response_model=list[SnapshotOut], response_model_by_alias=True, tags=["scansioni"])

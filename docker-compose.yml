@@ -45,7 +45,8 @@ services:
     volumes:
       - ./data:/data
     environment:
-      NIKTO_MAXTIME: ${NIKTO_MAXTIME:-600}
+      NIKTO_MAXTIME: ${NIKTO_MAXTIME:-300}
+      NIKTO_TUNING: ${NIKTO_TUNING:-x0456789cd}
     depends_on:
       - lab-nginx
     restart: unless-stopped
@@ -64,6 +65,7 @@ services:
       OLLAMA_URL: http://ollama:11434
       OLLAMA_MODEL: ${OLLAMA_MODEL:-qwen3.5:9b}
       WATCHER_INTERVAL_S: ${WATCHER_INTERVAL_S:-5}
+      NIKTO_MAXTIME: ${NIKTO_MAXTIME:-300} # lo stesso di scanner-nikto: serve per l'avanzamento
       NIKTO_TIMEOUT_S: ${NIKTO_TIMEOUT_S:-1800}
       RETENTION_INTERVAL_S: ${RETENTION_INTERVAL_S:-3600}
       OLLAMA_TIMEOUT_S: ${OLLAMA_TIMEOUT_S:-180}
@@ -107,7 +109,7 @@ services:
 
   # Scarica un modello nel volume di ollama, poi termina:
   #   docker compose run --rm ollama-pull               (il modello di OLLAMA_MODEL)
-  #   docker compose run --rm ollama-pull qwen3:8b      (un altro modello)
+  #   docker compose run --rm ollama-pull qwen3:8b      (un altro modello: poi sceglierlo in Impostazioni → Modello)
   ollama-pull:
     image: ollama/ollama:0.40.21
     profiles: ["tools"]

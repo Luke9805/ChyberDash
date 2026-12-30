@@ -8,8 +8,8 @@ import { refresh } from 'next/cache'
 import { redirect } from 'next/navigation'
 import { getSession } from '@/lib/auth'
 import { BackendUnavailable, backendFetch, errorDetail } from '@/lib/backend'
-import { setSessionCookie } from '@/lib/session'
-import type { ActiveScan, Incident, IncidentStatus, ScanJob, ScanProfile, Settings } from '@/lib/types'
+import { deleteSessionCookie, setSessionCookie } from '@/lib/session'
+import type { ActiveScan, Incident, IncidentAnalysis, IncidentStatus, ScanJob, ScanProfile, Settings } from '@/lib/types'
 
 const UNAVAILABLE = 'Il backend non risponde: controlla che il container sia avviato.'
 
@@ -66,6 +66,19 @@ export async function getActiveScans(): Promise<ActiveScan[] | null> {
     return response.ok ? ((await response.json()) as ActiveScan[]) : null
   } catch (error) {
     unavailable(error) // rilancia tutto ciò che non è un errore di rete, compreso il redirect al login
+    return null
+  }
+}
+
+export type Activity = { scans: ActiveScan[]; analyses: IncidentAnalysis[] }
+
+/** Scansioni attive e incident in analisi, letti insieme; null se il backend non risponde. */
+export async function getActivity(): Promise<Activity | null> {
+  try {
+    const [scans, analyses] = await Promise.all([call('/scans'), call('/incidents/in-progress')])
+    return scans.ok && analyses.ok ? { scans: await scans.json(), analyses: await analyses.json() } : null
+  } catch (error) {
+    unavailable(error)
     return null
   }
 }
@@ -132,6 +145,32 @@ export async function updateIncidentStatus(id: string, status: IncidentStatus): 
   }
 }
 
+export type RetryResult = { ok: true } | { ok: false; error: string }
+
+/** Ripete Nikto dove è stato interrotto o è fallito: l'incident torna in analisi e il report viene rifatto. */
+export async function retryNikto(id: string): Promise<RetryResult> {
+  try {
+    const response = await call(`/incidents/${encodeURIComponent(id)}/nikto`, { method: 'POST' })
+    if (!response.ok) return { ok: false, error: await errorDetail(response, `Nikto non avviato (errore ${response.status}).`) }
+    refresh()
+    return { ok: true }
+  } catch (error) {
+    return { ok: false, error: unavailable(error) }
+  }
+}
+
+/** Analizza le porte già aperte alla prima scansione, che la pipeline non controlla da sola. */
+export async function analyzeHost(ip: string): Promise<RetryResult> {
+  try {
+    const response = await call(`/hosts/${encodeURIComponent(ip)}/analyze`, { method: 'POST' })
+    if (!response.ok) return { ok: false, error: await errorDetail(response, `Analisi non avviata (errore ${response.status}).`) }
+    refresh()
+    return { ok: true }
+  } catch (error) {
+    return { ok: false, error: unavailable(error) }
+  }
+}
+
 export type PasswordState = { ok: boolean; message: string } | undefined
 
 /** Cambio password: il backend revoca le sessioni precedenti e rilascia un nuovo token. */
@@ -149,4 +188,20 @@ export async function changePassword(_previous: PasswordState, formData: FormDat
   } catch (error) {
     return { ok: false, message: unavailable(error) }
   }
+}
+
+export type ResetState = { error: string } | undefined
+
+/** Ripristino di CyberDash: il backend verifica la password e cancella tutto, utenti compresi. */
+export async function resetSystem(_previous: ResetState, formData: FormData): Promise<ResetState> {
+  const password = String(formData.get('password') ?? '')
+  if (!password) return { error: 'Inserisci la password.' }
+  try {
+    const response = await call('/system/reset', { method: 'POST', ...json({ password }) })
+    if (!response.ok) return { error: await errorDetail(response, `Ripristino non riuscito (errore ${response.status}).`) }
+  } catch (error) {
+    return { error: unavailable(error) }
+  }
+  await deleteSessionCookie()
+  redirect('/login') // senza utenti il login porta a /setup
 }

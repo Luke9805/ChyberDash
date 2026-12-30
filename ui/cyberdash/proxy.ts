@@ -14,6 +14,6 @@ export function proxy(request: NextRequest) {
 }
 
 export const config = {
-  // Tutto tranne la pagina di login, i file di Next e le risorse statiche.
-  matcher: ['/((?!login|_next/static|_next/image|favicon\\.ico|.*\\.(?:png|jpg|jpeg|svg|ico|webp|woff2?)$).*)'],
+  // Tutto tranne il login, la configurazione iniziale (/setup), i file di Next e le risorse statiche.
+  matcher: ['/((?!login|setup|_next/static|_next/image|favicon\\.ico|.*\\.(?:png|jpg|jpeg|svg|ico|webp|woff2?)$).*)'],
 }

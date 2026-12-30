@@ -5,10 +5,11 @@ from typing import Annotated, Optional
 from fastapi import APIRouter, HTTPException, Query
 from sqlmodel import col, select
 
-from .. import models
-from ..schemas import IncidentOut, IncidentStatus, IncidentStatusIn, parse_code
-from .deps import SessionDep
-from .views import INCIDENT_LOAD
+from .. import jobqueue, models, reset
+from ..models import utcnow
+from ..schemas import IncidentAnalysisOut, IncidentOut, IncidentStatus, IncidentStatusIn, parse_code
+from .deps import DataDirDep, SessionDep
+from .views import INCIDENT_LOAD, analysis_out
 
 router = APIRouter(tags=["incident"])
 
@@ -40,6 +41,13 @@ def list_incidents(
     return [IncidentOut.model_validate(incident) for incident in session.exec(query)]
 
 
+@router.get("/incidents/in-progress", response_model=list[IncidentAnalysisOut], response_model_by_alias=True)
+def list_analyses(session: SessionDep):
+    """Incident ancora in analisi, dal più vecchio (l'ordine in cui arrivano all'LLM)."""
+    query = select(models.Incident).options(*INCIDENT_LOAD).where(models.Incident.stage != "completo").order_by(col(models.Incident.id))
+    return [analysis_out(incident) for incident in session.exec(query)]
+
+
 @router.get("/incidents/{code}", response_model=IncidentOut, response_model_by_alias=True)
 def get_incident(code: str, session: SessionDep):
     return IncidentOut.model_validate(load_incident(session, code))
@@ -52,3 +60,31 @@ def update_incident(code: str, body: IncidentStatusIn, session: SessionDep):
     incident.status = body.status
     session.commit()
     return IncidentOut.model_validate(load_incident(session, code))
+
+
+@router.post("/incidents/{code}/nikto", status_code=202, response_model=IncidentAnalysisOut, response_model_by_alias=True)
+def retry_nikto(code: str, session: SessionDep, data_dir: DataDirDep):
+    """Ripete Nikto sulle porte in cui è stato interrotto o è fallito, poi rifà CVE, punteggio e report.
+
+    Serve un comando esplicito: una nuova scansione senza variazioni non rilancia Nikto (RS-1.3).
+    """
+    with reset.lock:  # il watcher non deve vedere il job prima dello stato aggiornato
+        incident = load_incident(session, code)
+        if incident.stage != "completo":
+            raise HTTPException(409, "L'incident è già in analisi.")
+        runs = [run for run in incident.nikto_runs if run.state == "fallito"]
+        if not runs:
+            raise HTTPException(409, "Nikto ha già controllato tutte le porte web di questo incident.")
+        try:  # le reti autorizzate possono essere cambiate nel frattempo (RNF-5)
+            jobqueue.authorize_target(incident.host, session.get(models.Settings, 1).target_subnets)
+        except jobqueue.UnauthorizedTarget as error:
+            raise HTTPException(422, f"{error}.") from error
+        for run in runs:
+            # Nome nuovo: quello vecchio è ancora tra i job interrotti o falliti.
+            run.name, run.state, run.error = jobqueue.new_nikto_name(), "in coda", None
+            run.created_at, run.finished_at = utcnow(), None
+        incident.stage = "nikto"
+        session.commit()
+        jobqueue.enqueue_nikto_runs(runs, data_dir)
+        session.commit()
+        return analysis_out(load_incident(session, code))

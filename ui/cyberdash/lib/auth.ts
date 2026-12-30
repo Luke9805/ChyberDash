@@ -9,7 +9,7 @@ import { cache } from 'react'
 import { backendFetch } from './backend'
 import { getSessionToken } from './session'
 
-export type CurrentUser = { username: string }
+export type CurrentUser = { username: string; isAdmin: boolean }
 export type Session = { token: string; user: CurrentUser }
 
 export const getSession = cache(async (): Promise<Session> => {

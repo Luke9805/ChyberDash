@@ -186,12 +186,149 @@ def test_history_while_incident_is_in_progress(client, engine, data, cve_engine)
     assert [i["id"] for i in client.get("/incidents", params={"pending": True}).json()] == ["INC-0001"]
 
 
+def test_analysis_after_nikto_is_stopped(client, engine, data):
+    """Bloccato Nikto, la dashboard dice cosa si controlla ancora e quando l'IA sta rispondendo."""
+    watcher = QueueWatcher(engine, data)  # senza database CVE
+    incoming = data / "scans" / "incoming"
+    incoming.mkdir(parents=True)
+    for number, content in enumerate(((FIXTURES / "nmap-baseline.xml").read_text(), OLD_NGINX), start=1):
+        (incoming / f"periodica-servizi-{number}.xml").write_text(content)
+        watcher.run_once()
+
+    def checks():
+        web1 = next(host for host in client.get("/hosts").json() if host["ip"] == "172.30.99.10")
+        return {check["port"]: (check["status"], check["nikto"], check["severity"]) for check in web1["portChecks"]}
+
+    def stages():
+        [analysis] = client.get("/incidents/in-progress").json()
+        assert analysis["id"] == "INC-0001"
+        return {stage["name"]: (stage["status"], stage["note"]) for stage in analysis["stages"]}
+
+    assert checks() == {80: ("non analizzata", False, None), 8080: ("in analisi", False, None)}
+    assert stages()["Nikto"][0] == "in corso" and stages()["LLM"] == ("in corso", "In attesa")
+    [job] = (data / "jobs" / "nikto").glob("*.json")
+    assert client.post(f"/scans/{job.stem}/stop").status_code == 202
+    watcher.run_once()
+    assert stages() == {
+        "Nikto": ("saltata", "Interrotto dall'utente"),
+        "CVE": ("saltata", "Non controllate: database CVE vuoto"),
+        "LLM": ("in corso", "In coda su Ollama"),
+    }
+
+    during = []
+
+    def answer(_body):
+        during.append(stages()["LLM"][0])
+        return chat_reply(json.loads(json.dumps(GOOD_ANSWER).replace("CVE-2021-23017", "una falla nota")))
+
+    LlmWorker(engine, ollama(answer)[0]).run_once()
+    assert during == ["in risposta"]
+    assert client.get("/incidents/in-progress").json() == []
+    [incident] = client.get("/incidents").json()
+    assert incident["niktoStatus"] == "interrotto" and incident["cveChecked"] is False
+
+    # Ripetere la scansione non cambia nulla: la porta non deve sembrare sicura.
+    (incoming / "periodica-servizi-3.xml").write_text(OLD_NGINX_AGAIN)
+    watcher.run_once()
+    assert checks()[8080] == ("non verificata", False, "bassa")
+    client.patch("/incidents/INC-0001", json={"status": "risolto"})
+    assert checks()[8080] == ("non verificata", False, None)
+    # Con le CVE controllate, basta Nikto mancante.
+    with Session(engine) as session:
+        session.get(models.Incident, 1).cve_checked = True
+        session.commit()
+    assert checks()[8080][0] == "non verificata"
+
+
+def test_retry_nikto(client, engine, data, cve_engine):
+    watcher = QueueWatcher(engine, data, cve_engine=cve_engine)
+    incoming = data / "scans" / "incoming"
+    incoming.mkdir(parents=True)
+    for number, content in enumerate(((FIXTURES / "nmap-baseline.xml").read_text(), OLD_NGINX), start=1):
+        (incoming / f"periodica-servizi-{number}.xml").write_text(content)
+        watcher.run_once()
+    jobs = data / "jobs" / "nikto"
+    llm = LlmWorker(engine, ollama(lambda body: chat_reply(GOOD_ANSWER))[0])
+    retry = "/incidents/INC-0001/nikto"
+
+    assert client.post(retry).status_code == 409  # Nikto è ancora in coda
+    [first] = jobs.glob("*.json")
+    client.post(f"/scans/{first.stem}/stop")
+    watcher.run_once()
+    llm.run_once()
+    [before] = client.get("/incidents").json()
+    assert before["niktoStatus"] == "interrotto" and before["llm"]
+
+    refused = client.post(retry)  # sottorete non (più) autorizzata
+    assert refused.status_code == 422 and list(jobs.glob("*.json")) == []
+    with Session(engine) as session:
+        session.get(models.Settings, 1).target_subnets = ["172.30.99.0/24"]
+        session.commit()
+
+    started = client.post(retry)
+    assert started.status_code == 202 and started.json()["stages"][0]["status"] == "in corso"
+    [second] = jobs.glob("*.json")
+    assert second.stem != first.stem and json.loads(second.read_text()) == {"host": "172.30.99.10", "port": 8080, "ssl": False}
+    watcher.run_once()  # il job interrotto prima non deve chiudere quello nuovo
+    assert client.get("/incidents/in-progress").json()[0]["stages"][0]["status"] == "in corso"
+    assert client.post(retry).status_code == 409
+
+    (data / "scans" / "nikto").mkdir(parents=True, exist_ok=True)
+    shutil.copy(FIXTURES / "nikto-8080.xml", data / "scans" / "nikto" / f"{second.stem}.xml")
+    watcher.run_once()
+    llm.run_once()
+    [after] = client.get("/incidents").json()
+    assert after["id"] == before["id"] and after["niktoStatus"] == "completato" and len(after["nikto"]) == 4
+    assert [cve["cveId"] for cve in after["cves"]] == [cve["cveId"] for cve in before["cves"]]  # niente doppioni
+    assert client.post(retry).status_code == 409
+    assert client.post("/incidents/INC-0099/nikto").status_code == 404
+
+
+def test_analyze_ports_of_the_baseline(client, engine, data, cve_engine):
+    """Le porte già aperte alla prima scansione si analizzano solo su richiesta."""
+    watcher = QueueWatcher(engine, data, cve_engine=cve_engine)
+    incoming = data / "scans" / "incoming"
+    incoming.mkdir(parents=True)
+    shutil.copy(FIXTURES / "nmap-baseline.xml", incoming / "periodica-servizi-1.xml")
+    watcher.run_once()
+    url = "/hosts/172.30.99.10/analyze"
+    assert client.post(url).status_code == 422  # rete non autorizzata
+    with Session(engine) as session:
+        session.get(models.Settings, 1).target_subnets = ["172.30.99.0/24"]
+        session.commit()
+
+    started = client.post(url)
+    assert started.status_code == 202 and started.json()["title"].startswith("Servizio già presente su 172.30.99.10: 80/http")
+    assert client.post(url).status_code == 409  # già in analisi
+    assert client.post("/hosts/172.30.99.99/analyze").status_code == 404
+    [job] = (data / "jobs" / "nikto").glob("*.json")
+    assert json.loads(job.read_text())["port"] == 80
+    client.post(f"/scans/{job.stem}/stop")
+    watcher.run_once()
+
+    prompts = []
+
+    def answer(body):
+        prompts.append(json.dumps(body, ensure_ascii=False))
+        return chat_reply(json.loads(json.dumps(GOOD_ANSWER).replace("CVE-2021-23017", "una falla nota")))
+
+    LlmWorker(engine, ollama(answer)[0]).run_once()
+    assert "già aperta alla prima scansione" in prompts[0] and "nuova porta aperta" not in prompts[0]
+    [incident] = client.get("/incidents").json()
+    assert incident["ports"] == [80]
+    [entry] = client.get("/history").json()
+    stages = {stage["name"]: (stage["status"], stage["note"]) for stage in entry["pipeline"]["stages"]}
+    assert stages["Confronto"] == ("ok", "Snapshot iniziale") and stages["Nikto"][1] == "Interrotto dall'utente"
+    assert stages["LLM"][0] == "ok"
+
+
 def test_hosts_overview(client, engine, data, cve_engine):
     run_lab(engine, data, cve_engine)
     hosts = {h["ip"]: h for h in client.get("/hosts").json()}
     web1, web2 = hosts["172.30.99.10"], hosts["172.30.99.11"]
     assert web1["status"] == "warning" and web1["openIncidents"] == 1 and web1["maxSeverity"] == "alta"
     assert [p["port"] for p in web1["ports"]] == [80, 8080]
+    assert web1["portChecks"][1] == {"port": 8080, "status": "verificata", "nikto": True, "severity": "alta"}
     assert web2["status"] == "offline" and web2["openIncidents"] == 0 and web2["maxSeverity"] is None
     assert web2["lastSeen"] < web1["lastSeen"]  # visto l'ultima volta nella baseline
 
@@ -210,6 +347,7 @@ def test_hosts_overview(client, engine, data, cve_engine):
 def test_incidents(client, engine, data, cve_engine):
     run_lab(engine, data, cve_engine)
     [incident] = client.get("/incidents").json()
+    assert incident["hostname"] == "cd-lab-web1.cd-lab"
     assert incident["id"] == "INC-0001" and incident["snapshotId"] == "S-2"
     assert (incident["severity"], incident["score"]) == ("alta", 79)  # CVSS 7.7 × 10 + 2 (Nikto: 10 + 4 × 5 = 30)
     assert [c["cveId"] for c in incident["cves"]] == ["CVE-2021-23017", "CVE-2021-3618"]
@@ -280,6 +418,19 @@ def test_manual_scan_failure_and_unknown_ids(client, data):
     assert client.get("/scans/..%2F..%2Fconfig%2Fscan").status_code == 404
 
 
+def test_active_scan_shows_the_hostname(client, engine, data):
+    with Session(engine) as session:
+        session.add(models.Host(ip="172.30.99.20", hostname="nas"))
+        session.commit()
+    jobs = data / "jobs"
+    for path, job in (("nikto/nikto-0123456789ab.json", {"host": "172.30.99.20", "port": 80}),
+                      ("nmap/m1-abcdef.json", {"target": "172.30.99.20/32 172.30.99.21/32"})):
+        (jobs / path).parent.mkdir(parents=True, exist_ok=True)
+        (jobs / path).write_text(json.dumps(job))
+    targets = {scan["scanner"]: scan["target"] for scan in client.get("/scans").json()}
+    assert targets == {"nikto": "172.30.99.20:80 (nas)", "nmap": "172.30.99.20 (nas), 172.30.99.21"}
+
+
 def test_manual_scan_by_known_hostname(client, engine, data):
     authorize(client)
     with Session(engine) as session:
@@ -331,7 +482,10 @@ def test_engine_status(client, data, cve_engine, probe):
     probe.state["result"] = {"available": ["qwen3.5:9b"], "loaded": ["qwen3.5:9b"]}
     assert engine_map(client)["ollama"] == ("attivo", "qwen3.5:9b caricato")
     probe.state["result"] = {"available": ["llama3:latest"], "loaded": []}
-    assert engine_map(client)["ollama"] == ("arrestato", "qwen3.5:9b non scaricato: ollama pull qwen3.5:9b")
+    assert engine_map(client)["ollama"] == (
+        "da configurare", "qwen3.5:9b non scaricato. Installati: llama3:latest (si scelgono in Impostazioni → Modello)")
+    probe.state["result"] = {"available": [], "loaded": []}
+    assert engine_map(client)["ollama"] == ("da configurare", "Nessun modello: docker compose run --rm ollama-pull qwen3.5:9b")
     probe.state["result"] = ConnectionError("refused")
     assert engine_map(client)["ollama"] == ("arrestato", "Non raggiungibile")
 

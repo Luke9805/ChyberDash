@@ -3,7 +3,7 @@
 from fastapi import APIRouter, HTTPException
 from pydantic import Field
 
-from ..auth import WeakPassword, authenticate, create_token, set_password, throttle, verify_password
+from ..auth import SetupDone, WeakPassword, authenticate, create_first_admin, create_token, set_password, setup_required, throttle, verify_password
 from ..schemas import ApiModel, UtcDatetime
 from .deps import CurrentUserDep, SessionDep
 
@@ -21,13 +21,37 @@ class SessionOut(ApiModel):
     username: str
 
 
+class SetupOut(ApiModel):
+    required: bool
+
+
 class UserOut(ApiModel):
     username: str
+    is_admin: bool  # la dashboard mostra il ripristino solo all'amministratore
 
 
 class PasswordChangeIn(ApiModel):
     current_password: str = Field(min_length=1, max_length=256)
     new_password: str = Field(min_length=1, max_length=256)
+
+
+@router.get("/setup", response_model=SetupOut, response_model_by_alias=True)
+def setup_status(session: SessionDep):
+    """Pubblico: dice alla dashboard se mostrare la configurazione iniziale."""
+    return SetupOut(required=setup_required(session))
+
+
+@router.post("/setup", status_code=201, response_model=SessionOut, response_model_by_alias=True)
+def setup(body: LoginIn, session: SessionDep):
+    """Pubblico, ma solo finché non esiste nessun utente: crea il primo amministratore e apre la sessione."""
+    try:
+        user = create_first_admin(session, body.username, body.password)
+    except SetupDone as error:
+        raise HTTPException(409, str(error)) from error
+    except ValueError as error:  # nome non valido o password debole
+        raise HTTPException(422, str(error)) from error
+    token, expires = create_token(user)
+    return SessionOut(token=token, expires_at=expires, username=user.username)
 
 
 @router.post("/login", response_model=SessionOut, response_model_by_alias=True)
@@ -46,7 +70,7 @@ def login(body: LoginIn, session: SessionDep):
 
 @router.get("/me", response_model=UserOut, response_model_by_alias=True)
 def me(user: CurrentUserDep):
-    return UserOut(username=user.username)
+    return UserOut(username=user.username, is_admin=user.is_admin)
 
 
 @router.post("/password", response_model=SessionOut, response_model_by_alias=True)

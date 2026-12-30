@@ -25,7 +25,7 @@ from pathlib import Path
 from sqlalchemy.engine import Engine
 from sqlmodel import Session, col, select
 
-from . import jobqueue, models
+from . import jobqueue, models, reset
 from .cve.db import cve_count
 from .cve.match import correlate_incident
 from .models import utcnow
@@ -61,15 +61,15 @@ def kind_and_profile(filename: str) -> tuple[str, str]:
     return (match.group(1), match.group(2)) if match else ("manuale", "servizi")
 
 
-def incident_title(host: str, targets: list[AnalysisTarget]) -> str:
+def incident_title(host: str, targets: list[AnalysisTarget], *, requested: bool = False) -> str:
     """Titolo provvisorio; l'analisi delle fasi successive può riscriverlo."""
     if len(targets) == 1:
         port = targets[0].port
         detail = " ".join(part for part in (port.product, port.version) if part)
         service = f"{port.port}/{port.service or port.protocol}" + (f" ({detail})" if detail else "")
-        return f"Nuovo servizio su {host}: {service}"
+        return f"{'Servizio già presente' if requested else 'Nuovo servizio'} su {host}: {service}"
     services = ", ".join(f"{t.port.port}/{t.port.service or t.port.protocol}" for t in targets)
-    return f"Nuovi servizi su {host}: {services}"
+    return f"{'Servizi già presenti' if requested else 'Nuovi servizi'} su {host}: {services}"
 
 
 def nikto_summary(run: models.NiktoRun, scan) -> str:
@@ -80,6 +80,8 @@ def nikto_summary(run: models.NiktoRun, scan) -> str:
     lines += [f"+ {item.method} {item.path}: {item.description}" for item in scan.items]
     duration = f"{scan.duration_s:.0f} s" if scan.duration_s is not None else "durata sconosciuta"
     lines.append(f"+ {len(scan.items)} rilievi, {duration}")
+    if scan.duration_s is not None and scan.duration_s >= jobqueue.NIKTO_MAXTIME_S:
+        lines.append("+ Limite di tempo raggiunto: alcuni controlli non sono stati eseguiti (NIKTO_MAXTIME)")
     return "\n".join(lines)
 
 
@@ -120,6 +122,10 @@ class QueueWatcher:
     # ───────────── giro completo ─────────────
 
     def run_once(self) -> TickReport:
+        with reset.lock:  # mai a metà di un ripristino
+            return self._tick()
+
+    def _tick(self) -> TickReport:
         report = TickReport()
         with Session(self.engine) as session:
             settings = session.get(models.Settings, 1)
@@ -258,6 +264,8 @@ class QueueWatcher:
             incident.raw_nikto = f"{incident.raw_nikto}\n\n{summary}" if incident.raw_nikto else summary
             incident.nikto_run = True
             run.state, run.finished_at = "completato", utcnow()
+            if scan.duration_s is not None and scan.duration_s >= jobqueue.NIKTO_MAXTIME_S:
+                run.error = "limite di tempo raggiunto: controlli non completati"
             session.commit()
             report.nikto_done.append(run.name)
             log.info("%s: %d rilievi per INC-%04d (%s:%s)", run.name, len(scan.items), incident.id, run.host, run.port)
@@ -267,7 +275,7 @@ class QueueWatcher:
         """Job che lo scanner ha rifiutato o non è riuscito a completare, oppure bloccati dalla dashboard."""
         jobs = self.data / "jobs" / "nikto"
         errors = {path.stem: "scansione Nikto fallita (vedi status/nikto-last-error.log)" for path in jobs.glob("failed/nikto-*.json")}
-        errors |= {path.stem: "scansione Nikto interrotta dall'utente" for path in jobs.glob("cancelled/nikto-*.json")}
+        errors |= {path.stem: models.NIKTO_STOPPED for path in jobs.glob("cancelled/nikto-*.json")}
         if not errors:
             return
         with Session(self.engine) as session:
@@ -315,6 +323,7 @@ class QueueWatcher:
                     for incident in waiting:
                         report.cves[incident.id] = correlate_incident(session, connection, incident)
             for incident in waiting:
+                incident.cve_checked = available
                 apply_score(incident)
                 incident.stage = "llm"
             session.commit()
