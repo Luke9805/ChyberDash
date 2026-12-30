@@ -1,0 +1,50 @@
+% Architettura realizzata: container, reti Docker e volume condiviso.
+% Richiede: \usepackage{tikz} e \usetikzlibrary{positioning,arrows.meta,fit,backgrounds,shapes.geometric}
+\begin{figure}[htbp]
+  \centering
+  \footnotesize
+  \begin{tikzpicture}[
+      node distance=8mm and 12mm,
+      box/.style={draw, rounded corners=2pt, fill=white, align=center, minimum width=24mm, minimum height=9mm},
+      ext/.style={draw, dashed, rounded corners=2pt, fill=white, align=center, minimum width=24mm, minimum height=8mm},
+      vol/.style={draw, cylinder, shape border rotate=90, aspect=0.25, fill=black!5, align=center, minimum width=22mm, minimum height=13mm},
+      net/.style={draw=black!45, dashed, rounded corners=4pt, inner sep=3mm},
+      lab/.style={font=\scriptsize\itshape, text=black!65},
+      flow/.style={-{Stealth[length=2mm]}, thick},
+      file/.style={{Stealth[length=2mm]}-{Stealth[length=2mm]}, thick, black!60},
+    ]
+    % Riga centrale: dashboard, backend e LLM sulla rete "interna"
+    \node[ext] (admin) {Amministratore\\(browser)};
+    \node[box, right=16mm of admin] (dash) {\texttt{dashboard}\\Next.js};
+    \node[box, right=of dash] (backend) {\texttt{backend}\\FastAPI + SQLite};
+    \node[box, right=of backend] (ollama) {\texttt{ollama}\\LLM locale};
+    % In alto: unico traffico in uscita (rete "uscita")
+    \node[ext, above=12mm of backend] (nvd) {Feed CVE di NVD\\(solo download)};
+    \node[ext, above=12mm of ollama] (smtp) {Server SMTP};
+    % In basso: volume condiviso e scanner
+    \node[vol, below=12mm of backend] (data) {volume\\\texttt{./data}};
+    \node[box, left=24mm of data] (nmap) {\texttt{scanner-nmap}};
+    \node[box, below=of nmap] (nikto) {\texttt{scanner-nikto}};
+    \node[ext, left=of nmap, yshift=-8.5mm] (target) {Sottoreti\\autorizzate};
+
+    \draw[flow] (admin) -- node[above, lab] {HTTP} (dash);
+    \draw[flow] (dash) -- node[above, lab] {API} (backend);
+    \draw[flow] (backend) -- node[above, lab] {incident} (ollama);
+    \draw[flow] (backend) -- node[left, lab] {feed} (nvd);
+    \draw[flow] (backend.north east) -- node[pos=0.7, above left, lab] {email} (smtp.south west);
+    \draw[file] (backend) -- node[pos=0.62, right, lab] {database, job, XML} (data);
+    \draw[file] (nmap) -- node[pos=0.6, above, lab] {job / XML} (data);
+    \draw[file] (nikto.east) -| (data.south);
+    \draw[flow] (nmap.west) -- ++(-4mm,0) |- ([yshift=2mm]target.east);
+    \draw[flow] (nikto.west) -- ++(-4mm,0) |- ([yshift=-2mm]target.east);
+
+    \begin{scope}[on background layer]
+      \node[net, fit=(dash) (backend) (ollama), label={[lab, anchor=south west]north west:rete \texttt{interna}, senza Internet}] (interna) {};
+      \node[net, fit=(nvd) (smtp), label={[lab]above:rete \texttt{uscita}}] {};
+      \node[net, fit=(nmap) (nikto) (target), label={[lab]below:rete degli scanner}] {};
+    \end{scope}
+  \end{tikzpicture}
+  \caption{Architettura realizzata. Gli scanner non hanno reti in comune con backend e LLM: comunicano solo
+    attraverso file nel volume condiviso. L'unica porta pubblicata è quella della dashboard, su \texttt{127.0.0.1}.}
+  \label{fig:architettura-realizzata}
+\end{figure}

@@ -1,0 +1,282 @@
+{
+ "nginx": {
+  "CVE-2009-2629": {
+   "description": "Buffer underflow in src/http/ngx_http_parse.c in nginx 0.1.0 through 0.5.37, 0.6.x before 0.6.39, 0.7.x before 0.7.62, and 0.8.x before 0.8.15 allows remote attackers to execute arbitrary code via crafted HTTP requests.",
+   "scope": "local",
+   "releases": {
+    "bookworm": {
+     "status": "resolved",
+     "repositories": {
+      "bookworm": "1.22.1-9+deb12u9",
+      "bookworm-security": "1.22.1-9+deb12u12"
+     },
+     "fixed_version": "0.7.61-3",
+     "urgency": "medium"
+    },
+    "forky": {
+     "status": "resolved",
+     "repositories": {
+      "forky": "1.30.6-8"
+     },
+     "fixed_version": "0.7.61-3",
+     "urgency": "medium"
+    },
+    "sid": {
+     "status": "resolved",
+     "repositories": {
+      "sid": "1.30.6-8"
+     },
+     "fixed_version": "0.7.61-3",
+     "urgency": "medium"
+    },
+    "trixie": {
+     "status": "resolved",
+     "repositories": {
+      "trixie": "1.26.3-3+deb13u10",
+      "trixie-security": "1.26.3-3+deb13u12"
+     },
+     "fixed_version": "0.7.61-3",
+     "urgency": "medium"
+    }
+   }
+  }
+ },
+ "openssh": {
+  "CVE-2026-60002": {
+   "description": "ssh in OpenSSH before 10.4 can have a use-after-free when a server changes its host key during a key re-exchange. (This outcome occurs only on the client side.)",
+   "scope": "local",
+   "releases": {
+    "bookworm": {
+     "status": "open",
+     "repositories": {
+      "bookworm": "1:9.2p1-2+deb12u10",
+      "bookworm-security": "1:9.2p1-2+deb12u9"
+     },
+     "urgency": "not yet assigned",
+     "nodsa": "Minor issue",
+     "nodsa_reason": "postponed"
+    },
+    "forky": {
+     "status": "resolved",
+     "repositories": {
+      "forky": "1:10.6p2-2"
+     },
+     "fixed_version": "1:10.4p1-1",
+     "urgency": "not yet assigned"
+    },
+    "sid": {
+     "status": "resolved",
+     "repositories": {
+      "sid": "1:10.7p2-1"
+     },
+     "fixed_version": "1:10.4p1-1",
+     "urgency": "not yet assigned"
+    },
+    "trixie": {
+     "status": "open",
+     "repositories": {
+      "trixie": "1:10.0p1-7+deb13u4",
+      "trixie-security": "1:10.0p1-7+deb13u2"
+     },
+     "urgency": "not yet assigned",
+     "nodsa": "Minor issue",
+     "nodsa_reason": ""
+    }
+   }
+  },
+  "CVE-2026-35386": {
+   "description": "In OpenSSH before 10.3, command execution can occur via shell metacharacters in a username within a command line. This requires a scenario where the username on the command line is untrusted, and also requires a non-default configurations of % in ssh_config.",
+   "debianbug": 1132573,
+   "scope": "local",
+   "releases": {
+    "bookworm": {
+     "status": "resolved",
+     "repositories": {
+      "bookworm": "1:9.2p1-2+deb12u10",
+      "bookworm-security": "1:9.2p1-2+deb12u9"
+     },
+     "fixed_version": "1:9.2p1-2+deb12u10",
+     "urgency": "not yet assigned"
+    },
+    "forky": {
+     "status": "resolved",
+     "repositories": {
+      "forky": "1:10.6p2-2"
+     },
+     "fixed_version": "1:10.3p1-1",
+     "urgency": "not yet assigned"
+    },
+    "sid": {
+     "status": "resolved",
+     "repositories": {
+      "sid": "1:10.7p2-1"
+     },
+     "fixed_version": "1:10.3p1-1",
+     "urgency": "not yet assigned"
+    },
+    "trixie": {
+     "status": "resolved",
+     "repositories": {
+      "trixie": "1:10.0p1-7+deb13u4",
+      "trixie-security": "1:10.0p1-7+deb13u2"
+     },
+     "fixed_version": "1:10.0p1-7+deb13u3",
+     "urgency": "not yet assigned"
+    }
+   }
+  },
+  "CVE-2026-123158": {
+   "description": "sshd in OpenSSH before 10.6p2 on Linux, when musl libc is used without PAM, lacks a workaround for a password authentication bypass (related to misinterpretation of whether a string is intended to be a password hash). For some configurations of accounts, any password between 256 and 1024 characters succeeds. An example of a platform using musl libc without PAM is Alpine Linux.",
+   "scope": "local",
+   "releases": {
+    "bookworm": {
+     "status": "open",
+     "repositories": {
+      "bookworm": "1:9.2p1-2+deb12u10",
+      "bookworm-security": "1:9.2p1-2+deb12u9"
+     },
+     "urgency": "unimportant"
+    },
+    "forky": {
+     "status": "resolved",
+     "repositories": {
+      "forky": "1:10.6p2-2"
+     },
+     "fixed_version": "1:10.6p2-1",
+     "urgency": "unimportant"
+    },
+    "sid": {
+     "status": "resolved",
+     "repositories": {
+      "sid": "1:10.7p2-1"
+     },
+     "fixed_version": "1:10.6p2-1",
+     "urgency": "unimportant"
+    },
+    "trixie": {
+     "status": "open",
+     "repositories": {
+      "trixie": "1:10.0p1-7+deb13u4",
+      "trixie-security": "1:10.0p1-7+deb13u2"
+     },
+     "urgency": "unimportant"
+    }
+   }
+  },
+  "CVE-2024-6387": {
+   "description": "A security regression (CVE-2006-5051) was discovered in OpenSSH's server (sshd). There is a race condition which can lead sshd to handle some signals in an unsafe manner. An unauthenticated, remote attacker may be able to trigger it by failing to authenticate within a set time period.",
+   "scope": "local",
+   "releases": {
+    "bookworm": {
+     "status": "resolved",
+     "repositories": {
+      "bookworm": "1:9.2p1-2+deb12u10",
+      "bookworm-security": "1:9.2p1-2+deb12u9"
+     },
+     "fixed_version": "1:9.2p1-2+deb12u3",
+     "urgency": "not yet assigned"
+    },
+    "forky": {
+     "status": "resolved",
+     "repositories": {
+      "forky": "1:10.6p2-2"
+     },
+     "fixed_version": "1:9.7p1-7",
+     "urgency": "not yet assigned"
+    },
+    "sid": {
+     "status": "resolved",
+     "repositories": {
+      "sid": "1:10.7p2-1"
+     },
+     "fixed_version": "1:9.7p1-7",
+     "urgency": "not yet assigned"
+    },
+    "trixie": {
+     "status": "resolved",
+     "repositories": {
+      "trixie": "1:10.0p1-7+deb13u4",
+      "trixie-security": "1:10.0p1-7+deb13u2"
+     },
+     "fixed_version": "1:9.7p1-7",
+     "urgency": "not yet assigned"
+    }
+   }
+  },
+  "CVE-2007-2768": {
+   "description": "OpenSSH, when using OPIE (One-Time Passwords in Everything) for PAM, allows remote attackers to determine the existence of certain user accounts, which displays a different response if the user account exists and is configured to use one-time passwords (OTP), a similar issue to CVE-2007-2243.",
+   "debianbug": 436571,
+   "scope": "local",
+   "releases": {
+    "bookworm": {
+     "status": "open",
+     "repositories": {
+      "bookworm": "1:9.2p1-2+deb12u10",
+      "bookworm-security": "1:9.2p1-2+deb12u9"
+     },
+     "urgency": "unimportant"
+    },
+    "forky": {
+     "status": "open",
+     "repositories": {
+      "forky": "1:10.6p2-2"
+     },
+     "urgency": "unimportant"
+    },
+    "sid": {
+     "status": "open",
+     "repositories": {
+      "sid": "1:10.7p2-1"
+     },
+     "urgency": "unimportant"
+    },
+    "trixie": {
+     "status": "open",
+     "repositories": {
+      "trixie": "1:10.0p1-7+deb13u4",
+      "trixie-security": "1:10.0p1-7+deb13u2"
+     },
+     "urgency": "unimportant"
+    }
+   }
+  },
+  "CVE-2026-161187": {
+   "description": "sshd in OpenSSH before 10.7, when KerberosAuthentication is used, allows login spoofing because it mishandles a missing host keytab or one that lacks the server principal.",
+   "scope": "local",
+   "releases": {
+    "bookworm": {
+     "status": "open",
+     "repositories": {
+      "bookworm": "1:9.2p1-2+deb12u10",
+      "bookworm-security": "1:9.2p1-2+deb12u9"
+     },
+     "urgency": "not yet assigned"
+    },
+    "forky": {
+     "status": "resolved",
+     "repositories": {
+      "forky": "1:10.6p2-2"
+     },
+     "fixed_version": "1:10.4p1-5",
+     "urgency": "not yet assigned"
+    },
+    "sid": {
+     "status": "resolved",
+     "repositories": {
+      "sid": "1:10.7p2-1"
+     },
+     "fixed_version": "1:10.4p1-5",
+     "urgency": "not yet assigned"
+    },
+    "trixie": {
+     "status": "open",
+     "repositories": {
+      "trixie": "1:10.0p1-7+deb13u4",
+      "trixie-security": "1:10.0p1-7+deb13u2"
+     },
+     "urgency": "not yet assigned"
+    }
+   }
+  }
+ }
+}

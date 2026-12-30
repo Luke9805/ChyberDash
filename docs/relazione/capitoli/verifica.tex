@@ -1,0 +1,139 @@
+\section{Verifica e risultati}
+\label{sec:verifica}
+
+\subsection{Metodo}
+La verifica è stata condotta su tre livelli:
+\begin{itemize}
+  \item \textbf{Test automatici del backend:} 216 test con \texttt{pytest} su parser, confronto degli snapshot, regole
+        della pipeline, correlazione CVE, valutazione LLM, API, controllo degli accessi, notifiche e conservazione
+        dei dati. Un test di contratto verifica che i campi restituiti dalle API coincidano con i tipi usati
+        dalla dashboard.
+  \item \textbf{Prova end-to-end:} uno script, incluso nel repository, controlla l'intero sistema in esecuzione in
+        Docker Compose attraverso le sue interfacce reali (API, dashboard, server di posta di prova) ed esegue
+        33 controlli, ciascuno associato a un requisito.
+  \item \textbf{Misure nel browser:} Chromium pilotato tramite il DevTools Protocol misura il tempo con cui
+        l'utente vede i dati.
+\end{itemize}
+
+\paragraph{Ambiente.}
+Le prove sono state eseguite su un portatile con processore Intel Core i7-10750H (6 core, 12 thread), 16~GB di RAM
+nominali e nessuna GPU, con Linux e Docker Compose 5.8.1. Per le prove funzionali abbiamo usato il modello
+\texttt{qwen3:0.6b}; la misura con il modello di default è discussa a proposito di RNF-1.
+
+\paragraph{Scenario.}
+\begin{enumerate}
+  \item \textbf{Baseline:} viene scansionata la sottorete del laboratorio (\texttt{172.30.77.0/24}).
+  \item \textbf{Servizi nuovi:} vengono avviati due servizi volutamente datati, nginx 1.19.10 (web, con
+        vulnerabilità note) e PostgreSQL~12 (non web).
+  \item \textbf{Seconda scansione:} il sistema deve rilevarli, aprire un incident per ciascuno, eseguire Nikto
+        solo su nginx, correlare le CVE, ottenere la valutazione del modello e inviare le email sopra soglia.
+  \item \textbf{Terza scansione, senza variazioni:} non deve partire alcuna analisi.
+  \item \textbf{Misure:} tempi della dashboard, isolamento delle reti, simulazione di arresti anomali di ogni
+        container e conservazione dei dati.
+\end{enumerate}
+L'esecuzione completa richiede circa tre minuti; i 33 controlli sono stati superati in tutte le esecuzioni
+finali.
+
+\subsection{Requisiti funzionali}
+\begin{table}[htbp]
+  \centering
+  \small
+  \caption{Verifica dei requisiti funzionali nella prova end-to-end.}
+  \label{tab:verifica-rs}
+  \begin{tabularx}{\textwidth}{@{}lXc@{}}
+    \toprule
+    Requisito & Evidenza & Esito \\
+    \midrule
+    RS-1.1 & Snapshot periodici creati da \texttt{scanner-nmap} secondo l'intervallo configurato & \checkmark \\
+    RS-1.2 & Seconda scansione salvata come snapshot e confrontata: 2 host con servizi nuovi & \checkmark \\
+    RS-1.3 & Terza scansione: ``nessuna variazione'', fasi Nikto, CVE, LLM e notifica saltate, nessun incident & \checkmark \\
+    RS-1.4 & Nikto eseguito su nginx (4 rilievi), non eseguito su PostgreSQL, passato direttamente alla correlazione CVE & \checkmark \\
+    RS-2.1 & Versioni, CPE e rilievi di Nikto estratti dagli XML e riportati negli incident & \checkmark \\
+    RS-2.2 & nginx 1.19.10 correlato con CVE-2021-23017 e CVE-2021-3618 (database locale, 17\,530 CVE); gravità alta per nginx, critica per PostgreSQL & \checkmark \\
+    RS-2.3 & Pacchetto incident inviato al modello tramite Ollama per entrambi gli incident & \checkmark \\
+    RS-2.4 & Report con descrizione del rischio, criticità e due azioni di mitigazione per incident & \checkmark \\
+    RS-3.1 & Dashboard senza sessione reindirizzata al login; API senza token: HTTP 401 & \checkmark \\
+    RS-3.2 & Panoramica, incident, scansioni e storico mostrano i dati reali & \checkmark \\
+    RS-3.3 & Soglia ``alta'': email ricevute per entrambi gli incident (alta e critica) & \checkmark \\
+    \bottomrule
+  \end{tabularx}
+\end{table}
+
+La Tabella~\ref{tab:verifica-rs} riassume l'esito. Un dettaglio su RS-3.1: le password sono conservate solo come
+hash e i token di sessione sono firmati. La cifratura del canale dipende invece dal modo di pubblicazione: in
+locale la dashboard è servita in HTTP, per l'accesso dalla rete serve un proxy con TLS (Sezione~\ref{sec:limiti}).
+
+\subsection{Requisiti non funzionali}
+\begin{table}[htbp]
+  \centering
+  \small
+  \caption{Misure dei requisiti non funzionali.}
+  \label{tab:verifica-rnf}
+  \begin{tabularx}{\textwidth}{@{}lXXc@{}}
+    \toprule
+    Requisito & Soglia & Misura & Esito \\
+    \midrule
+    RNF-1 & Inferenza $\leq 60$~s per incident & 10,6~s e 19,0~s con \texttt{qwen3:0.6b} (5,6--19,0~s in tutte le esecuzioni) & \checkmark$^{*}$ \\
+    RNF-2 & Vista principale entro 2~s nel 95\,\% delle richieste & 95° percentile: 84~ms sul server (100 richieste); 391~ms nel browser fino ai dati visibili (100 aperture) & \checkmark \\
+    RNF-3 & Incident e mitigazioni entro 1 minuto & 1 clic dalla Panoramica; mitigazioni visibili 359~ms dopo il clic & \checkmark$^{\dagger}$ \\
+    RNF-4 & Nessun dato verso servizi esterni & Ollama senza accesso a Internet; unico traffico in uscita: download dei feed NVD & \checkmark \\
+    RNF-5 & Rete interna isolata & Dagli scanner, backend e Ollama irraggiungibili per nome e per indirizzo & \checkmark$^{\ddagger}$ \\
+    RNF-6 & Riavvio entro 10~s senza perdita dello storico & Processo riavviato in 0,2~s per ogni container; backend e dashboard di nuovo utilizzabili in 1,2~s e 1,0~s; storico intatto & \checkmark \\
+    RNF-7 & Linux e Windows senza modifiche & Verificato su Linux & da completare \\
+    RNF-8 & Un container per componente & Cinque container indipendenti (Tabella~\ref{tab:componenti}) & \checkmark \\
+    RNF-9 & Distribuzione con Docker Compose & Un solo \texttt{docker compose up} & \checkmark \\
+    RNF-10 & Solo metadati, cancellazione oltre 90 giorni & Valori oltre 90 rifiutati; pulizia automatica verificata su dati di 120 giorni & \checkmark \\
+    \bottomrule
+  \end{tabularx}
+
+  \smallskip
+  \footnotesize
+  $^{*}$ Con il modello piccolo; per il modello di default vedi il testo.
+  $^{\dagger}$ Verifica strumentale; la prova con utenti è descritta nel testo.
+  $^{\ddagger}$ Per l'accesso degli scanner limitato alle sole sottoreti target vedi la Sezione~\ref{sec:limiti}.
+\end{table}
+
+La Tabella~\ref{tab:verifica-rnf} riporta le misure. Alcune richiedono un commento.
+
+\paragraph{RNF-1.}
+Con il modello da 0,6 miliardi di parametri l'inferenza resta tra 5 e 19 secondi, ben sotto il limite. Il
+modello di default, da 9 miliardi di parametri quantizzato, occupa circa 6,6~GB e richiede circa 7~GB di
+memoria libera. Sulla macchina di prova, con le altre applicazioni aperte, ne erano disponibili circa 6, quindi
+la misura non sarebbe stata rappresentativa. Il sistema registra il tempo di inferenza di ogni incident, quindi
+la misura si ottiene con la stessa prova su una macchina con 16~GB di RAM dedicati.
+
+\paragraph{RNF-2.}
+Le pagine sono generate sul server già complete dei dati, quindi la risposta del server (84~ms al 95°
+percentile) e il tempo nel browser fino alla comparsa dei dati (391~ms) restano molto sotto i 2 secondi, anche alla
+prima apertura (578~ms).
+
+\paragraph{RNF-3.}
+La prova strumentale mostra che l'informazione richiesta è raggiungibile con un solo clic. Per la verifica
+con persone abbiamo definito il seguente protocollo:
+\begin{itemize}
+  \item 3--5 persone esterne al gruppo, che non hanno mai visto la piattaforma;
+  \item partenza dalla Panoramica, con almeno tre incident di gravità diverse;
+  \item consegna: ``trova il problema di sicurezza più grave e indica cosa fare per risolverlo'', senza aiuti;
+  \item misura del tempo fino alla lettura di una mitigazione; requisito soddisfatto se tutte le persone ci
+        riescono entro 60 secondi.
+\end{itemize}
+
+\paragraph{RNF-6.}
+L'arresto anomalo è stato simulato inviando \texttt{SIGKILL} al processo principale di ogni container, come
+farebbe il kernel in caso di memoria esaurita. Il comando \texttt{docker kill} non è adatto: Docker lo tratta come
+arresto manuale e non applica la politica di riavvio~\cite{dockerrestart}. Una scansione interrotta dall'arresto
+riprende automaticamente al riavvio dello scanner.
+
+\subsection{Problemi individuati dalle prove}
+Le prove sul sistema completo hanno fatto emergere problemi che i test di unità non coprivano; li abbiamo
+corretti prima della consegna:
+\begin{itemize}
+  \item \textbf{Scansioni bloccate.} Una scansione in corso durante l'arresto di uno scanner restava ``in corso''
+        per sempre. Ora i job interrotti vengono rimessi in coda all'avvio.
+  \item \textbf{Arresto lento degli scanner.} Lo script principale ignorava il segnale di terminazione e
+        \texttt{docker stop} attendeva 10 secondi; ora l'arresto è immediato.
+  \item \textbf{Falsi incident.} Un servizio in fase di arresto veniva rilevato come \texttt{tcpwrapped} e
+        segnalato come modificato; la soluzione è descritta nella Sezione~\ref{sec:implementazione}.
+  \item \textbf{Sottorete troppo ampia.} La rete automatica di Docker è una /16 e autorizzarla avrebbe avviato
+        una scansione di 65\,536 indirizzi. Ora la sottorete degli scanner è fissa e ridotta.
+\end{itemize}

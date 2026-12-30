@@ -1,0 +1,54 @@
+<?xml version="1.0" ?>
+<!DOCTYPE niktoscan SYSTEM "/etc/nikto/docs/nikto.dtd">
+<niktoscan hoststest="0" options="-h 172.30.99.10 -p 8080 -Format xml -output /out/nikto-8080.xml" version="2.1.6" scanstart="Fri Dec 11 13:47:13 2026" scanend="Thu Jan  1 00:00:00 1970" scanelapsed=" seconds" nxmlversion="1.2">
+
+<scandetails targetip="172.30.99.10" targethostname="172.30.99.10" targetport="8080" targetbanner="nginx/1.27.5" starttime="2026-12-11 13:47:13" sitename="https://172.30.99.10:8080/" siteip="https://172.30.99.10:8080/" hostheader="172.30.99.10" errors="0" checks="6934">
+
+
+<item id="999957" osvdbid="0" osvdblink="http://osvdb.org/0" method="GET">
+<description><![CDATA[The anti-clickjacking X-Frame-Options header is not present.]]></description>
+<uri><![CDATA[/]]></uri>
+<namelink><![CDATA[https://172.30.99.10:8080/]]></namelink>
+<iplink><![CDATA[https://172.30.99.10:8080/]]></iplink>
+</item>
+
+<item id="999102" osvdbid="0" osvdblink="http://osvdb.org/0" method="GET">
+<description><![CDATA[The X-XSS-Protection header is not defined. This header can hint to the user agent to protect against some forms of XSS]]></description>
+<uri><![CDATA[/]]></uri>
+<namelink><![CDATA[https://172.30.99.10:8080/]]></namelink>
+<iplink><![CDATA[https://172.30.99.10:8080/]]></iplink>
+</item>
+
+<item id="999970" osvdbid="0" osvdblink="http://osvdb.org/0" method="GET">
+<description><![CDATA[The site uses SSL and the Strict-Transport-Security HTTP header is not defined.]]></description>
+<uri><![CDATA[/]]></uri>
+<namelink><![CDATA[https://172.30.99.10:8080/]]></namelink>
+<iplink><![CDATA[https://172.30.99.10:8080/]]></iplink>
+</item>
+
+<item id="999103" osvdbid="0" osvdblink="http://osvdb.org/0" method="GET">
+<description><![CDATA[The X-Content-Type-Options header is not set. This could allow the user agent to render the content of the site in a different fashion to the MIME type]]></description>
+<uri><![CDATA[/]]></uri>
+<namelink><![CDATA[https://172.30.99.10:8080/]]></namelink>
+<iplink><![CDATA[https://172.30.99.10:8080/]]></iplink>
+</item>
+
+<item id="#ID#" osvdbid="#TEMPL_OSVDB#" osvdblink="#TEMPL_OSVDB_LINK#" method="#TEMPL_HTTP_METHOD#">
+<description><![CDATA[#TEMPL_MSG#]]></description>
+<uri><![CDATA[#TEMPL_URI#]]></uri>
+<namelink><![CDATA[#TEMPL_ITEM_NAME_LINK#]]></namelink>
+<iplink><![CDATA[#TEMPL_ITEM_IP_LINK#]]></iplink>
+</item>
+
+<item id="999967" osvdbid="0" osvdblink="http://osvdb.org/0" method="JKEOQYHX">
+<description><![CDATA[Web Server returns a valid response with junk HTTP methods, this may cause false positives.]]></description>
+<uri><![CDATA[/]]></uri>
+<namelink><![CDATA[https://172.30.99.10:8080/]]></namelink>
+<iplink><![CDATA[https://172.30.99.10:8080/]]></iplink>
+</item>
+
+<statistics elapsed="4" itemsfound="6" itemstested="6934" endtime="2026-12-11 13:47:17" />
+</scandetails>
+
+
+</niktoscan>

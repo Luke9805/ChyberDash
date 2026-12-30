@@ -1,0 +1,216 @@
+{
+  "checks": [
+    {
+      "requirement": "RS-1.2",
+      "description": "snapshot salvato e confrontato con il precedente",
+      "ok": true,
+      "measure": "S-3, 2 host variati"
+    },
+    {
+      "requirement": "RS-2.1",
+      "description": "un incident per ogni host con servizi nuovi",
+      "ok": true,
+      "measure": "INC-0001 porta 80, INC-0002 porta 5432"
+    },
+    {
+      "requirement": "RS-1.4",
+      "description": "Nikto eseguito sul servizio web",
+      "ok": true,
+      "measure": "4 rilievi"
+    },
+    {
+      "requirement": "RS-1.4",
+      "description": "Nikto non eseguito sul servizio non web",
+      "ok": true,
+      "measure": ""
+    },
+    {
+      "requirement": "RS-2.2",
+      "description": "CVE correlate dal database offline",
+      "ok": true,
+      "measure": "CVE-2021-23017, CVE-2021-3618, CVE-2022-41741, CVE-2022-41742 …"
+    },
+    {
+      "requirement": "RS-2.3",
+      "description": "INC-0001 valutato dall'LLM locale",
+      "ok": true,
+      "measure": "qwen3:0.6b, 2 mitigazioni"
+    },
+    {
+      "requirement": "RNF-1",
+      "description": "INC-0001 inferenza ≤ 60 s",
+      "ok": true,
+      "measure": "17.3 s"
+    },
+    {
+      "requirement": "RS-2.3",
+      "description": "INC-0002 valutato dall'LLM locale",
+      "ok": true,
+      "measure": "qwen3:0.6b, 2 mitigazioni"
+    },
+    {
+      "requirement": "RNF-1",
+      "description": "INC-0002 inferenza ≤ 60 s",
+      "ok": true,
+      "measure": "26.8 s"
+    },
+    {
+      "requirement": "RS-3.3",
+      "description": "email per gli incident sopra soglia",
+      "ok": true,
+      "measure": "[CyberDash] Alta · INC-0001 · Nuovo servizio su 172.30.78.5: 80/http (nginx 1.19.10); [CyberDash] Critica · INC-0002 · N"
+    },
+    {
+      "requirement": "RS-3.3",
+      "description": "nessuna email sotto soglia",
+      "ok": true,
+      "measure": "nessun incident sotto soglia"
+    },
+    {
+      "requirement": "RS-1.3",
+      "description": "nessuna variazione rilevata",
+      "ok": true,
+      "measure": "S-4"
+    },
+    {
+      "requirement": "RS-1.3",
+      "description": "Nikto, CVE e LLM saltati",
+      "ok": true,
+      "measure": "Nmap: ok, Confronto: ok, Nikto: saltata, CVE: saltata, LLM: saltata, Notifica: saltata"
+    },
+    {
+      "requirement": "RS-3.1",
+      "description": "dashboard senza sessione → login",
+      "ok": true,
+      "measure": ""
+    },
+    {
+      "requirement": "RS-3.1",
+      "description": "API senza token → 401",
+      "ok": true,
+      "measure": ""
+    },
+    {
+      "requirement": "RNF-3",
+      "description": "incident più grave e mitigazioni a 1 clic dalla Panoramica",
+      "ok": true,
+      "measure": "INC-0002 (critica), 2 mitigazioni"
+    },
+    {
+      "requirement": "RNF-2",
+      "description": "vista principale: 95% delle richieste < 2 s (100 richieste)",
+      "ok": true,
+      "measure": "mediana 79 ms, p95 113 ms, max 138 ms"
+    },
+    {
+      "requirement": "RNF-2",
+      "description": "pagina /incident: 95% delle richieste < 2 s (20 richieste)",
+      "ok": true,
+      "measure": "mediana 67 ms, p95 91 ms, max 91 ms"
+    },
+    {
+      "requirement": "RNF-2",
+      "description": "pagina /scansioni: 95% delle richieste < 2 s (20 richieste)",
+      "ok": true,
+      "measure": "mediana 78 ms, p95 111 ms, max 111 ms"
+    },
+    {
+      "requirement": "RNF-2",
+      "description": "pagina /storico: 95% delle richieste < 2 s (20 richieste)",
+      "ok": true,
+      "measure": "mediana 64 ms, p95 79 ms, max 80 ms"
+    },
+    {
+      "requirement": "RNF-2",
+      "description": "pagina /impostazioni: 95% delle richieste < 2 s (20 richieste)",
+      "ok": true,
+      "measure": "mediana 48 ms, p95 85 ms, max 86 ms"
+    },
+    {
+      "requirement": "RNF-5",
+      "description": "dagli scanner backend e Ollama non sono raggiungibili",
+      "ok": true,
+      "measure": "3 indirizzi, porte 8000/11434 filtered"
+    },
+    {
+      "requirement": "RNF-5",
+      "description": "dagli scanner il nome 'backend' non si risolve",
+      "ok": true,
+      "measure": ""
+    },
+    {
+      "requirement": "RNF-4",
+      "description": "Ollama non raggiunge Internet (nessun dato verso il cloud)",
+      "ok": true,
+      "measure": ""
+    },
+    {
+      "requirement": "RNF-5",
+      "description": "dashboard pubblicata solo su 127.0.0.1",
+      "ok": true,
+      "measure": "127.0.0.1:3017"
+    },
+    {
+      "requirement": "RNF-6",
+      "description": "scanner-nmap riparte da solo dopo un crash (≤ 10 s)",
+      "ok": true,
+      "measure": "processo di nuovo attivo in 0.8 s"
+    },
+    {
+      "requirement": "RNF-6",
+      "description": "scanner-nikto riparte da solo dopo un crash (≤ 10 s)",
+      "ok": true,
+      "measure": "processo di nuovo attivo in 0.1 s"
+    },
+    {
+      "requirement": "RNF-6",
+      "description": "backend riparte da solo dopo un crash (≤ 10 s)",
+      "ok": true,
+      "measure": "processo di nuovo attivo in 0.2 s, risponde dopo 1.7 s"
+    },
+    {
+      "requirement": "RNF-6",
+      "description": "dashboard riparte da solo dopo un crash (≤ 10 s)",
+      "ok": true,
+      "measure": "processo di nuovo attivo in 0.3 s, risponde dopo 1.1 s"
+    },
+    {
+      "requirement": "RNF-6",
+      "description": "storico conservato dopo il riavvio del backend",
+      "ok": true,
+      "measure": "4 snapshot"
+    },
+    {
+      "requirement": "RNF-6",
+      "description": "scansione interrotta da un crash ripresa al riavvio",
+      "ok": true,
+      "measure": "completata"
+    },
+    {
+      "requirement": "RS-3.2",
+      "description": "avanzamento della scansione in corso",
+      "ok": true,
+      "measure": "1%"
+    },
+    {
+      "requirement": "RS-3.2",
+      "description": "scansione bloccata senza salvare snapshot",
+      "ok": true,
+      "measure": "interrotta in 2.6 s"
+    },
+    {
+      "requirement": "RNF-10",
+      "description": "conservazione massima 90 giorni (120 rifiutato)",
+      "ok": true,
+      "measure": "impostato: 90 giorni"
+    },
+    {
+      "requirement": "RNF-10",
+      "description": "pulizia dei dati vecchi disponibile e attiva",
+      "ok": true,
+      "measure": "Dati da cancellare oltre 90 giorni: 0 snapshot, 0 incident, 0 host, 0 file (limite: prima del 28/09/2026 10:06"
+    }
+  ],
+  "error": null,
+  "subnet": "172.30.78.0/24"
+}

@@ -1,0 +1,27 @@
+\section{Conclusioni}
+\label{sec:conclusioni}
+
+CyberDash realizza la pipeline proposta in questo documento: scansione periodica con Nmap, confronto tra
+snapshot, analisi mirata con Nikto solo sui servizi web cambiati, correlazione con un database CVE locale,
+valutazione da parte di un modello linguistico eseguito in locale, notifica sopra soglia e una dashboard ad
+accesso autenticato. Tutti i requisiti funzionali sono stati verificati con una prova automatica sull'intero
+sistema in esecuzione. Anche i requisiti non funzionali misurabili sono rispettati, con ampio margine:
+\begin{itemize}
+  \item pagine della dashboard in qualche decina di millisecondi lato server;
+  \item ripristino dei servizi in circa un secondo dopo un arresto anomalo;
+  \item nessun dato inviato a servizi esterni.
+\end{itemize}
+
+Rispetto agli approcci analizzati nella Sezione~2, il confronto differenziale ha mostrato in pratica il
+vantaggio atteso: una scansione senza variazioni costa solo l'esecuzione di Nmap, mentre Nikto e il modello
+linguistico intervengono solo sulle porte cambiate, in linea con l'approccio CTEM. Due scelte prese durante lo
+sviluppo hanno rafforzato le garanzie di privacy e di isolamento rispetto al progetto iniziale:
+\begin{itemize}
+  \item il database CVE locale al posto delle API pubbliche;
+  \item la comunicazione tramite file al posto della rete tra scanner e backend.
+\end{itemize}
+
+Restano da completare la misura di RNF-1 con il modello di default su hardware con 16~GB di RAM, la prova
+di usabilità RNF-3 con utenti esterni al gruppo e la verifica su Windows (RNF-7). Come sviluppi futuri
+indichiamo la restrizione del traffico degli scanner a livello di firewall, nuovi canali di notifica e la
+gestione di più utenti con ruoli distinti.

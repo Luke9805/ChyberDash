@@ -1,0 +1,39 @@
+% Pipeline di analisi: dalla scansione alla notifica.
+% Richiede: \usepackage{tikz} e \usetikzlibrary{positioning,arrows.meta,fit,backgrounds,shapes.geometric}
+\begin{figure}[htbp]
+  \centering
+  \footnotesize
+  \begin{tikzpicture}[
+      node distance=6mm and 20mm,
+      box/.style={draw, rounded corners=2pt, align=center, minimum width=36mm, minimum height=8mm},
+      dec/.style={draw, diamond, aspect=2.6, align=center, inner sep=1pt, minimum width=36mm},
+      stop/.style={draw, dashed, rounded corners=2pt, align=center, minimum width=30mm, minimum height=8mm},
+      lab/.style={font=\scriptsize\itshape, text=black!65},
+      flow/.style={-{Stealth[length=2mm]}, thick},
+    ]
+    \node[box] (scan) {Scansione Nmap};
+    \node[box, below=of scan] (diff) {Snapshot e confronto\\con l'ultimo stato noto};
+    \node[dec, below=of diff] (new) {Servizi nuovi\\o modificati?};
+    \node[stop, right=of new] (hist) {Solo storico\\(RS-1.3)};
+    \node[dec, below=of new] (web) {Servizio web?};
+    \node[box, right=of web, minimum width=30mm] (nikto) {Nikto su host e porta\\(RS-1.4)};
+    \node[box, below=of web] (cve) {Correlazione CVE\\e punteggio};
+    \node[box, below=of cve] (llm) {Valutazione del modello\\(rischio e mitigazioni)};
+    \node[box, below=of llm] (dash) {Incident completo\\nella dashboard};
+    \node[stop, right=of dash] (mail) {Email\\(RS-3.3)};
+
+    \draw[flow] (scan) -- (diff);
+    \draw[flow] (diff) -- (new);
+    \draw[flow] (new) -- node[above, lab] {no} (hist);
+    \draw[flow] (new) -- node[right, lab] {sì} (web);
+    \draw[flow] (web) -- node[above, lab] {sì} (nikto);
+    \draw[flow] (web) -- node[right, lab] {no} (cve);
+    \draw[flow] (nikto) |- (cve);
+    \draw[flow] (cve) -- (llm);
+    \draw[flow] (llm) -- (dash);
+    \draw[flow] (dash) -- node[above, lab] {sopra soglia} (mail);
+  \end{tikzpicture}
+  \caption{Pipeline di analisi. Nikto e il modello linguistico intervengono solo se il confronto rileva
+    servizi nuovi o modificati.}
+  \label{fig:pipeline}
+\end{figure}

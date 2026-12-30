@@ -1,0 +1,7 @@
+# Solo per sviluppo e test: pubblica anche le API del backend su 127.0.0.1 (curl, /docs, dashboard con npm run dev).
+#   docker compose -f docker-compose.yml -f docker-compose.debug.yml up -d
+# Nella configurazione normale l'unico punto di accesso è la dashboard.
+services:
+  backend:
+    ports:
+      - "127.0.0.1:${BACKEND_PORT:-18000}:8000"

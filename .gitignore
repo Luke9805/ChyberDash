@@ -15,6 +15,7 @@ downloads/
 eggs/
 .eggs/
 lib/
+!ui/cyberdash/lib/
 lib64/
 parts/
 sdist/
@@ -204,7 +205,7 @@ cython_debug/
 #   can be found at https://github.com/github/gitignore/blob/main/Global/VisualStudioCode.gitignore
 #   and can be added to the global gitignore or merged into this file. However, if you prefer, you
 #   could uncomment the following to ignore the entire vscode folder
-# .vscode/
+.vscode/
 # Temporary file for partial code execution
 tempCodeRunnerFile.py
 
@@ -221,3 +222,27 @@ __marimo__/
 
 # Streamlit
 .streamlit/secrets.toml
+
+
+# Aggiunti a mano
+# Volume condiviso ./data: tutto generato a runtime (XML degli scanner, coda dei job, heartbeat,
+# database dell'applicazione e database CVE con i feed NVD). Restano solo le cartelle vuote.
+data/**
+!data/**/
+!data/scans/incoming/.gitkeep
+!data/scans/nikto/.gitkeep
+
+# Risultati locali della prova end-to-end (quelli ufficiali stanno in docs/)
+e2e/risultati*.json
+
+# File generati compilando la relazione
+docs/**/*.aux
+docs/**/*.bbl
+docs/**/*.blg
+docs/**/*.fdb_latexmk
+docs/**/*.fls
+docs/**/*.log
+docs/**/*.out
+docs/**/*.pdf
+docs/**/*.synctex.gz
+docs/**/*.toc

@@ -1,0 +1,182 @@
+# Reti (RNF-5): ogni servizio vede solo ciò che gli serve.
+#   default  rete di scansione (SCAN_SUBNET, default 172.30.77.0/24): scanner e bersaglio di laboratorio. Gli scanner raggiungono la rete
+#            da monitorare tramite il NAT di Docker; con il backend comunicano solo via file in ./data.
+#   interna  senza accesso a Internet (internal: true): backend, ollama, dashboard.
+#   uscita   traffico in uscita del backend: feed CVE di NVD, server SMTP delle notifiche; ollama-download: modelli.
+#   web      pubblica la dashboard su 127.0.0.1 (una rete internal non può pubblicare porte).
+# Unica porta pubblicata: la dashboard su 127.0.0.1:3000. Per i test delle API: docker-compose.debug.yml.
+
+services:
+  lab-nginx:
+    image: nginx:1.27-alpine
+
+  # Laboratorio della prova end-to-end (profilo e2e, vedi e2e/README.md): servizi volutamente vecchi
+  # che compaiono "nuovi" sulla rete degli scanner. Solo sulla rete default, nessuna porta pubblicata.
+  lab-web-vecchio:
+    image: nginx:1.19-alpine # nginx 1.19.10: CVE-2021-23017 (servizio web → Nikto + CVE)
+    profiles: ["e2e"]
+  lab-db:
+    # Servizio non web → niente Nikto, correlazione CVE diretta (RS-1.4). La 5432 è tra le 1000 porte
+    # che Nmap controlla di default (la 6379 di redis, per esempio, no).
+    image: postgres:12-alpine
+    profiles: ["e2e"]
+    environment:
+      POSTGRES_PASSWORD: solo-laboratorio-e2e
+
+  # Scanner sempre attivi (RS-1.1, RNF-6): leggono la coda su file in ./data (vedi backend/app/jobqueue.py).
+  # Senza sottoreti autorizzate nelle impostazioni non scansionano nulla.
+  # Restano utilizzabili anche a mano: docker compose run --rm scanner-nmap -sV -oX ... <bersaglio>
+  scanner-nmap:
+    build: ./scanner-nmap
+    volumes:
+      - ./data:/data
+    depends_on:
+      - lab-nginx
+    restart: unless-stopped
+    healthcheck:
+      # Vivo se ha aggiornato l'heartbeat negli ultimi 2 minuti o se nmap sta lavorando.
+      test: ["CMD-SHELL", "find /data/status/nmap.json -mmin -2 | grep -q . || pgrep -x nmap >/dev/null"]
+      interval: 30s
+      timeout: 5s
+      retries: 3
+
+  scanner-nikto:
+    build: ./scanner-nikto
+    volumes:
+      - ./data:/data
+    environment:
+      NIKTO_MAXTIME: ${NIKTO_MAXTIME:-300}
+      NIKTO_TUNING: ${NIKTO_TUNING:-x0456789cd}
+    depends_on:
+      - lab-nginx
+    restart: unless-stopped
+    healthcheck:
+      # [n] evita che pgrep trovi la shell stessa dell'healthcheck.
+      test: ["CMD-SHELL", "find /data/status/nikto.json -mmin -2 | grep -q . || pgrep -f '[n]ikto.pl' >/dev/null"]
+      interval: 30s
+      timeout: 5s
+      retries: 3
+
+  backend:
+    build: ./backend
+    volumes:
+      - ./data:/data
+    environment:
+      OLLAMA_URL: http://ollama:11434
+      OLLAMA_PULL_URL: http://ollama-download:11434 # scarica i modelli scelti dalla dashboard
+      OLLAMA_MODEL: ${OLLAMA_MODEL:-qwen3.5:9b}
+      WATCHER_INTERVAL_S: ${WATCHER_INTERVAL_S:-5}
+      NIKTO_MAXTIME: ${NIKTO_MAXTIME:-300} # lo stesso di scanner-nikto: serve per l'avanzamento
+      NIKTO_TIMEOUT_S: ${NIKTO_TIMEOUT_S:-1800}
+      RETENTION_INTERVAL_S: ${RETENTION_INTERVAL_S:-3600}
+      OLLAMA_TIMEOUT_S: ${OLLAMA_TIMEOUT_S:-180}
+      # Accesso alla dashboard (RS-3.1): primo amministratore e chiave dei token.
+      ADMIN_USER: ${ADMIN_USER:-}
+      ADMIN_PASSWORD: ${ADMIN_PASSWORD:-}
+      AUTH_SECRET: ${AUTH_SECRET:-}
+      AUTH_TOKEN_HOURS: ${AUTH_TOKEN_HOURS:-8}
+      # Notifiche email (RS-3.3). Con SMTP_HOST vuoto le notifiche restano "da inviare".
+      SMTP_HOST: ${SMTP_HOST:-}
+      SMTP_PORT: ${SMTP_PORT:-587}
+      SMTP_SECURITY: ${SMTP_SECURITY:-}
+      SMTP_USER: ${SMTP_USER:-}
+      SMTP_PASSWORD: ${SMTP_PASSWORD:-}
+      NOTIFY_FROM: ${NOTIFY_FROM:-CyberDash <cyberdash@localhost>}
+      DASHBOARD_URL: ${DASHBOARD_URL:-http://127.0.0.1:${DASHBOARD_PORT:-3000}}
+    depends_on:
+      ollama:
+        condition: service_healthy
+    networks: [interna, uscita]
+    restart: unless-stopped
+    healthcheck:
+      test: ["CMD", "python", "-c", "import urllib.request; urllib.request.urlopen('http://127.0.0.1:8000/health', timeout=3)"]
+      interval: 30s
+      timeout: 5s
+      retries: 3
+
+  # LLM locale (RNF-4): solo sulla rete interna, senza accesso a Internet. I modelli si scaricano
+  # con i servizi qui sotto, che usano lo stesso volume.
+  ollama:
+    image: ollama/ollama:0.40.21
+    environment:
+      OLLAMA_NOPRUNE: "1" # all'avvio non cancella i download ancora a metà
+    volumes:
+      - ollama-data:/root/.ollama
+    networks: [interna]
+    healthcheck:
+      test: ["CMD", "ollama", "list"]
+      interval: 10s
+      timeout: 5s
+      retries: 5
+    restart: unless-stopped
+
+  # Scarica i modelli scelti in Impostazioni → Modello. È un secondo Ollama con accesso a Internet: riceve dal
+  # backend solo il nome del modello, mai dati della rete monitorata. All'avvio elimina i download abbandonati.
+  ollama-download:
+    image: ollama/ollama:0.40.21
+    volumes:
+      - ollama-data:/root/.ollama
+    networks: [uscita]
+    healthcheck:
+      test: ["CMD", "ollama", "list"]
+      interval: 30s
+      timeout: 5s
+      retries: 3
+    restart: unless-stopped
+
+  # Lo stesso da riga di comando, anche per modelli fuori elenco. Scarica un modello e termina:
+  #   docker compose run --rm ollama-pull               (il modello di OLLAMA_MODEL)
+  #   docker compose run --rm ollama-pull qwen3:8b      (un altro modello: poi premere Usa in Impostazioni → Modello)
+  ollama-pull:
+    image: ollama/ollama:0.40.21
+    environment:
+      OLLAMA_NOPRUNE: "1"
+    profiles: ["tools"]
+    volumes:
+      - ollama-data:/root/.ollama
+    networks: [uscita]
+    entrypoint:
+      - /bin/sh
+      - -c
+      - 'ollama serve >/dev/null 2>&1 & until ollama list >/dev/null 2>&1; do sleep 1; done; ollama pull "$$0"'
+    command: ["${OLLAMA_MODEL:-qwen3.5:9b}"]
+
+  # Dashboard (RS-3.2): l'unico servizio raggiungibile dal browser. Parla col backend sulla rete interna.
+  dashboard:
+    build: ./ui/cyberdash
+    environment:
+      CYBERDASH_API_URL: http://backend:8000
+      COOKIE_SECURE: ${COOKIE_SECURE:-false}
+    depends_on:
+      backend:
+        condition: service_healthy
+    ports:
+      - "127.0.0.1:${DASHBOARD_PORT:-3000}:3000"
+    networks: [interna, web]
+    restart: unless-stopped
+
+  # Server SMTP finto per provare le notifiche: raccoglie le email senza inviarle e le mostra su
+  # http://127.0.0.1:8025. Parte solo su richiesta: docker compose --profile test up -d mailpit
+  # (e nel .env SMTP_HOST=mailpit, SMTP_PORT=1025).
+  mailpit:
+    image: axllent/mailpit:v1.35.0
+    profiles: ["test"]
+    ports:
+      - "127.0.0.1:${MAILPIT_PORT:-8025}:8025"
+    networks: [uscita]
+    restart: unless-stopped
+
+networks:
+  # Sottorete fissa e piccola: è quella da autorizzare per il laboratorio. Senza, Docker assegna una /16
+  # (65.536 indirizzi) e una scansione -sV dell'intera rete dura ore. Cambiarla se va in conflitto con la LAN.
+  default:
+    ipam:
+      config:
+        - subnet: ${SCAN_SUBNET:-172.30.77.0/24}
+  interna:
+    internal: true
+  uscita:
+  web:
+
+volumes:
+  ollama-data:

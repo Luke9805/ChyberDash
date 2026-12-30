@@ -1,0 +1,119 @@
+\section{Metodologia}
+\label{sec:metodologia}
+
+Questa sezione descrive come è stato condotto il progetto: il processo di sviluppo, il passaggio dai requisiti
+alle attività, la gestione del codice e il modo in cui ogni risultato è stato verificato. I risultati
+delle prove sono nella Sezione~\ref{sec:verifica}.
+
+\subsection{Approccio iterativo e incrementale}
+Abbiamo adottato un approccio iterativo e incrementale, con l'ambito limitato alle funzionalità essenziali
+(\emph{Minimum Viable Product}). La scelta deriva da tre condizioni del progetto:
+\begin{itemize}
+  \item \textbf{Tempo e risorse limitati:} tre persone e una consegna fissata al 31 dicembre 2026.
+  \item \textbf{Tecnologie nuove per il gruppo:} Python, Docker e i modelli linguistici locali. Era preferibile
+        scoprire presto i problemi di integrazione, invece che alla fine.
+  \item \textbf{Comportamenti non prevedibili a tavolino:} gli output reali di Nmap e Nikto e i tempi di inferenza su
+        hardware consumer andavano osservati prima di fissare le scelte di dettaglio.
+\end{itemize}
+Il lavoro è suddiviso in tre macro attività: ricerca e preparazione, sviluppo, test. Le verifiche però
+non sono state rimandate all'ultima: ogni incremento è stato provato prima di passare al successivo.
+
+\subsection{Dallo stato dell'arte ai requisiti}
+L'analisi della letteratura (Sezione~2) ha individuato i limiti delle soluzioni esistenti, in particolare le
+scansioni complete ripetute e l'assenza di un'analisi contestuale dei rischi. Da questi limiti derivano gli obiettivi
+del sistema, espressi come requisiti utente (RU) e poi scomposti in requisiti di sistema (RS) e non
+funzionali (RNF), secondo le linee guida ISO/IEC/IEEE 29148~\cite{iso29148} e il modello di qualità
+ISO/IEC 25010~\cite{iso25010}. L'elenco completo è nella Sezione~\ref{sec:requisiti}.
+
+Dove possibile, i requisiti sono formulati in modo misurabile: 60 secondi per l'inferenza, 2 secondi nel 95\,\% delle
+richieste, riavvio entro 10 secondi, 90 giorni di conservazione. I loro identificativi sono
+usati come riferimento in tutto il progetto: nel codice, nei messaggi di commit, nella documentazione e nei controlli
+della prova end-to-end. In questo modo si può risalire da un requisito al codice che lo realizza e alla prova che lo
+verifica.
+
+\subsection{Fasi di sviluppo}
+Lo sviluppo è partito da prototipi dei singoli container (Nmap, Nikto, backend, Ollama e la prima interfaccia), utili
+a verificare che gli strumenti fossero utilizzabili in Docker. È poi proseguito per fasi, ciascuna con un risultato
+funzionante e verificabile (Tabella~\ref{tab:fasi}).
+
+\begin{table}[htbp]
+  \centering
+  \small
+  \caption{Fasi di sviluppo e requisiti principali interessati.}
+  \label{tab:fasi}
+  \begin{tabularx}{\textwidth}{@{}c>{\raggedright\arraybackslash}X>{\raggedright\arraybackslash}p{3.1cm}@{}}
+    \toprule
+    Fase & Risultato & Requisiti \\
+    \midrule
+    0 & Correzione dei prototipi e configurazione di base & --- \\
+    1 & Database, schemi delle API e test di contratto con la dashboard & \mbox{RS-1.2} \\
+    2 & Scanner sempre attivi, coda su file e importazione dei risultati & \mbox{RS-1.1}, \mbox{RS-1.4}, \mbox{RNF-5} \\
+    3 & Parser XML, snapshot, confronto e regole della pipeline & \mbox{RS-1.2}, \mbox{RS-1.3}, \mbox{RS-1.4}, \mbox{RS-2.1} \\
+    4 & Database CVE locale e correlazione & \mbox{RS-2.2}, \mbox{RNF-4} \\
+    5 & Punteggio di gravità e valutazione con il modello locale & \mbox{RS-2.3}, \mbox{RS-2.4}, \mbox{RNF-1} \\
+    6 & API REST per la dashboard & \mbox{RS-3.2} \\
+    7 & Notifiche email sopra soglia & \mbox{RS-3.3} \\
+    8 & Autenticazione di API e dashboard & \mbox{RS-3.1} \\
+    9 & Dashboard collegata ai dati reali & \mbox{RS-3.2}, \mbox{RNF-3} \\
+    10 & Container della dashboard e reti isolate & \mbox{RNF-5}, \mbox{RNF-7}, \mbox{RNF-8}, \mbox{RNF-9} \\
+    11 & Conservazione e cancellazione dei dati & \mbox{RNF-10} \\
+    12 & Prova end-to-end e misura dei requisiti & tutti \\
+    13 & Documentazione finale & --- \\
+    \bottomrule
+  \end{tabularx}
+\end{table}
+
+La numerazione indica l'ordine logico, non sempre quello di esecuzione, che ha seguito le dipendenze tra i moduli.
+Parser e confronto (fase~3), ad esempio, sono stati realizzati prima della coda su file (fase~2), perché si
+potevano sviluppare e provare su file XML già acquisiti, senza scanner in esecuzione. Allo stesso modo
+l'autenticazione (fase~8) ha preceduto il collegamento della dashboard (fase~9), così l'interfaccia non ha mai usato
+API non protette. Le notifiche (fase~7), indipendenti dal resto, sono state aggiunte dopo.
+
+Al termine delle fasi il sistema è stato rivisto in due iterazioni ulteriori: la prima ha corretto i falsi incident
+emersi su una rete reale, la seconda ha aggiunto alla dashboard l'avanzamento e il blocco delle scansioni.
+
+\subsection{Gestione del codice}
+Il codice è versionato con Git in un unico repository, che contiene tutti i moduli, la configurazione dei
+container, i test e la documentazione. Il lavoro è organizzato in rami:
+\begin{itemize}
+  \item \texttt{dev} raccoglie il lavoro integrato;
+  \item i rami \texttt{feat/\ldots} contengono una singola funzionalità, in genere una fase o parte di essa;
+  \item i rami \texttt{fix/\ldots} contengono le correzioni di problemi emersi dalle prove.
+\end{itemize}
+Durante le fasi, i messaggi di commit riportano, oltre alla modifica, la motivazione, i requisiti interessati e le
+verifiche eseguite. Per rendere ripetibili le installazioni, le librerie Python e le immagini di Ollama hanno versioni
+fissate e le dipendenze della dashboard sono bloccate dal file \texttt{package-lock.json}. Password e chiavi restano in
+un file di configurazione locale, escluso dal repository.
+
+\subsection{Verifica continua}
+Ogni livello di prova risponde a una domanda diversa:
+\begin{itemize}
+  \item \textbf{Test automatici del backend:} le singole regole sono corrette? I parser sono provati su
+        scansioni reali, acquisite in un laboratorio Docker, e non solo su dati costruiti a mano.
+  \item \textbf{Test di contratto:} backend e dashboard concordano sul formato dei dati? Se un campo
+        viene rinominato da una sola parte, il test fallisce e indica quale.
+  \item \textbf{Prova end-to-end:} il sistema completo, in esecuzione nei container, soddisfa i requisiti? Ogni
+        controllo è associato a un requisito e, dove previsto, produce una misura.
+  \item \textbf{Prova su una rete reale:} il comportamento resta corretto con dispositivi che il laboratorio non
+        riproduce, come quelli che entrano in standby?
+\end{itemize}
+Per i problemi emersi nel confronto tra scansioni abbiamo seguito un ciclo fisso: individuare la causa, correggerla,
+aggiungere test automatici che riproducono il caso, ripetere la prova end-to-end e aggiornare la documentazione. I
+problemi trovati in questo modo sono elencati nella Sezione~\ref{sec:verifica}.
+
+I test vengono avviati manualmente: non è stato predisposto un sistema di integrazione continua, che sarebbe il
+passo successivo naturale per un progetto destinato a proseguire.
+
+\subsection{Criteri per le scelte progettuali}
+Quando più soluzioni soddisfacevano lo stesso requisito, abbiamo applicato questi criteri, in ordine di
+importanza:
+\begin{enumerate}
+  \item \textbf{Sicurezza e privacy:} preferire la soluzione che espone meno dati e richiede meno privilegi, anche a costo
+        di più lavoro. Per questo il database CVE è locale e il backend non accede al socket di Docker.
+  \item \textbf{Risultati verificabili:} affidare a regole deterministiche ciò che deve essere esatto (confronto, CVE,
+        punteggio) e al modello linguistico solo la spiegazione.
+  \item \textbf{Semplicità:} usare il minor numero di servizi e dipendenze, perché la piattaforma deve funzionare
+        su un normale computer.
+\end{enumerate}
+La Sezione~\ref{sec:requisiti-architettura} mostra come questi criteri si traducono nell'architettura e nello stack
+tecnologico.
