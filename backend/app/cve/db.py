@@ -52,10 +52,25 @@ cpe_match = Table(
 feed = Table(
     "feed",
     metadata,
-    Column("name", String, primary_key=True),  # "2021", "modified", "file:<nome>"
+    Column("name", String, primary_key=True),  # "2021", "modified", "debian", "file:<nome>"
     Column("sha256", String, nullable=False),
     Column("imported_at", String, nullable=False),
     Column("cve_count", Integer, nullable=False),
+)
+
+
+# Valutazione di Debian per i pacchetti che si riconoscono dalla rete (vedi debian.py).
+debian_cve = Table(
+    "debian_cve",
+    metadata,
+    Column("package", String, primary_key=True),
+    Column("release", String, primary_key=True),
+    Column("cve_id", String, primary_key=True),
+    Column("status", String, nullable=False),  # open | resolved | undetermined
+    Column("fixed_version", String),  # "0": la release non è mai stata vulnerabile
+    Column("urgency", String, nullable=False),
+    Column("nodsa", String),  # perché Debian non ha pubblicato un avviso, es. "Minor issue"
+    Column("current", String, nullable=False),  # versione del pacchetto nella release
 )
 
 

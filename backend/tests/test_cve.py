@@ -25,6 +25,7 @@ from app.cve.match import Cpe, find_cves, parse_cpe, rule_matches
 from app.cve.update import FeedIntegrityError, import_file, status
 from app.severity import exceeds_threshold, severity_from_cvss
 from app.watcher import QueueWatcher
+from conftest import known_network
 
 FIXTURES = Path(__file__).parent / "fixtures"
 SAMPLE = FIXTURES / "nvd-sample.json"
@@ -245,8 +246,7 @@ def run_lab(engine, data: Path, cve_engine) -> models.Incident:
     watcher = QueueWatcher(engine, data, cve_engine=cve_engine)
     incoming = data / "scans" / "incoming"
     incoming.mkdir(parents=True)
-    shutil.copy(FIXTURES / "nmap-baseline.xml", incoming / "periodica-servizi-1.xml")
-    watcher.run_once()
+    known_network(engine)
     assert "1.19.10" in OLD_NGINX
     (incoming / "periodica-servizi-2.xml").write_text(OLD_NGINX)
     report = watcher.run_once()
@@ -279,8 +279,7 @@ def test_watcher_without_cve_database(engine, cve_engine, tmp_path):
     watcher = QueueWatcher(engine, tmp_path / "data", cve_engine=cve_engine)  # database CVE vuoto
     incoming = tmp_path / "data" / "scans" / "incoming"
     incoming.mkdir(parents=True)
-    shutil.copy(FIXTURES / "nmap-baseline.xml", incoming / "periodica-servizi-1.xml")
-    watcher.run_once()
+    known_network(engine)
     mysql = OLD_NGINX.replace('name="http" product="nginx" version="1.19.10"', 'name="mysql" product="nginx" version="1.19.10"')
     (incoming / "periodica-servizi-2.xml").write_text(mysql)
     report = watcher.run_once()

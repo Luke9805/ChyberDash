@@ -59,12 +59,12 @@ export function NiktoNotice({ incident, onStarted }: { incident: Incident; onSta
   )
 }
 
-/** Porte già aperte alla prima scansione: si analizzano solo su richiesta. */
+/** Porte mai passate dai controlli: succede se la prima scansione è di una versione precedente. */
 export function BaselineNotice({ ip, ports, onStarted }: { ip: string; ports: number[]; onStarted: () => void }) {
   return (
     <CheckNotice
       title={ports.length === 1 ? `Porta ${ports[0]} non analizzata` : `${ports.length} porte non analizzate`}
-      text={`${ports.length === 1 ? 'Era già aperta' : `Le porte ${ports.join(', ')} erano già aperte`} alla prima scansione, usata come riferimento. CyberDash analizza da solo soltanto ciò che cambia.`}
+      text={`${ports.length === 1 ? 'Non è mai passata' : `Le porte ${ports.join(', ')} non sono mai passate`} dai controlli di sicurezza: non è detto che ${ports.length === 1 ? 'sia sicura' : 'siano sicure'}.`}
       button={ports.length === 1 ? 'Analizza la porta' : 'Analizza le porte'}
       action={() => analyzeHost(ip)}
       onStarted={onStarted}

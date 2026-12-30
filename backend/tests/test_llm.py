@@ -139,7 +139,7 @@ def test_package_for_new_host(session):
 def test_package_describes_changed_service(session):
     incident = make_incident(session, previous_version="1.18.0")
     package = build_package(session, incident)
-    assert package["contesto"] == "host già presente nelle scansioni precedenti"
+    assert package["contesto"] == "host già presente nella rete"
     assert package["servizi"][0]["variazione"] == "servizio cambiato (prima: http nginx 1.18.0)"
 
 

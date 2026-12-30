@@ -6,9 +6,10 @@ from fastapi import APIRouter, HTTPException, Query
 from sqlmodel import col, select
 
 from .. import jobqueue, models, reset
+from ..cve.db import cve_count
 from ..models import utcnow
 from ..schemas import IncidentAnalysisOut, IncidentOut, IncidentStatus, IncidentStatusIn, parse_code
-from .deps import DataDirDep, SessionDep
+from .deps import CveEngineDep, DataDirDep, SessionDep
 from .views import INCIDENT_LOAD, analysis_out
 
 router = APIRouter(tags=["incident"])
@@ -86,5 +87,24 @@ def retry_nikto(code: str, session: SessionDep, data_dir: DataDirDep):
         incident.stage = "nikto"
         session.commit()
         jobqueue.enqueue_nikto_runs(runs, data_dir)
+        session.commit()
+        return analysis_out(load_incident(session, code))
+
+
+@router.post("/incidents/{code}/reanalyze", status_code=202, response_model=IncidentAnalysisOut, response_model_by_alias=True)
+def reanalyze(code: str, session: SessionDep, cve_engine: CveEngineDep):
+    """Rifà CVE, punteggio e report con i dati attuali, per esempio dopo un aggiornamento del database CVE.
+
+    Nikto non viene ripetuto: i suoi rilievi restano.
+    """
+    if cve_count(cve_engine) == 0:
+        raise HTTPException(409, "Il database CVE è vuoto: scaricalo da Impostazioni.")
+    with reset.lock:
+        incident = load_incident(session, code)
+        if incident.stage != "completo":
+            raise HTTPException(409, "L'incident è già in analisi.")
+        incident.stage = "cve"
+        if not incident.notified:  # la gravità può cambiare: l'errore precedente non vale più
+            incident.notify_error, incident.notify_attempts = None, 0
         session.commit()
         return analysis_out(load_incident(session, code))

@@ -35,6 +35,7 @@ from sqlmodel import Session, col, select
 
 from . import models, reset
 from .schemas import incident_code, snapshot_code
+from .scoring import weight
 from .severity import SEVERITY_ORDER, exceeds_threshold
 
 log = logging.getLogger("cyberdash.notify")
@@ -170,7 +171,7 @@ def incident_message(incident: models.Incident, recipients: list[str], config: S
     ports = ", ".join(str(port) for port in incident.ports) or "—"
     llm = incident.llm
     mitigations = list(llm.mitigations) if llm else []
-    cves = sorted(incident.cves, key=lambda cve: cve.cvss, reverse=True)
+    cves = sorted(incident.cves, key=lambda cve: (weight(cve), cve.cvss), reverse=True)
 
     lines = [
         f"CyberDash ha rilevato un incident di gravità {level.upper()} (punteggio {incident.score}/100).",
@@ -190,7 +191,7 @@ def incident_message(incident: models.Incident, recipients: list[str], config: S
     if cves:
         lines.append(f"CVE correlate ({len(cves)}):")
         for cve in cves[:10]:
-            fix = f", corretta in {cve.fixed_version}" if cve.fixed_version else ""
+            fix = f", corretta in {cve.fixed_version}" if cve.fixed_version else ", minore secondo Debian" if cve.minor else ""
             lines.append(f"- {cve.cve_id} (CVSS {cve.cvss:.1f}) {_clean(cve.product, 40)} {_clean(cve.version, 30)}{fix}: {_clean(cve.summary, 200)}")
         if len(cves) > 10:
             lines.append(f"- … e altre {len(cves) - 10} nella dashboard")
@@ -235,7 +236,7 @@ def _html(incident, code, level, link, ports, cves, mitigations, threshold) -> s
     if cves:
         parts.append(f'<h3 style="font-size:15px;margin:16px 0 6px">CVE correlate ({len(cves)})</h3><ul style="margin:0;padding-left:20px">')
         for cve in cves[:10]:
-            fix = f", corretta in {e(cve.fixed_version)}" if cve.fixed_version else ""
+            fix = f", corretta in {e(cve.fixed_version)}" if cve.fixed_version else ", minore secondo Debian" if cve.minor else ""
             parts.append(f'<li><b>{e(cve.cve_id)}</b> CVSS {cve.cvss:.1f} · {e(_clean(cve.product, 40))} {e(_clean(cve.version, 30))}{fix}<br>'
                          f'<span style="color:#5b6660">{e(_clean(cve.summary, 200))}</span></li>')
         parts.append("</ul>")

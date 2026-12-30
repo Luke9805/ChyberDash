@@ -25,10 +25,10 @@ Il file `.env` **non serve**: i valori predefiniti vanno bene per iniziare.
 ```bash
 git clone https://github.com/Luke9805/ChyberDash.git
 cd ChyberDash
-docker compose up -d --build
-docker compose ps
+./run.sh
 ```
-La prima volta richiede alcuni minuti. Prosegui quando `backend`, `dashboard` e `ollama` risultano `healthy`.
+La prima volta richiede alcuni minuti. Lo script controlla Docker, costruisce e avvia tutto, aspetta che i servizi siano pronti e
+alla fine elenca cosa resta da configurare. Su Windows eseguilo da WSL o Git Bash. Senza script: `docker compose up -d --build`.
 
 ### 2. Crea l'amministratore
 Apri <http://127.0.0.1:3000> e scegli nome utente e password (almeno 12 caratteri). Fallo subito: finché
@@ -76,9 +76,11 @@ di autorizzare la rete: vedi [Scansionare la LAN reale](#reti-e-isolamento-rnf-5
 ### 6. Controlla la prima scansione
 In **Scansioni** segui l'avanzamento e poi vedi i dispositivi trovati, con le porte aperte.
 
-La prima scansione è il **punto di riferimento**: da lì in poi CyberDash analizza da solo soltanto ciò che cambia. Per
-questo le porte già aperte (per esempio quelle del router) risultano **Non analizzata**: non significa che siano sicure.
-Per controllarle, scegli il dispositivo e premi **Analizza le porte**. Il risultato arriva in **Incident**.
+La prima scansione controlla **tutte le porte aperte** e crea un incident per ogni dispositivo che ne ha: una porta già aperta non è
+per forza sicura. Dalle scansioni successive CyberDash analizza soltanto ciò che cambia.
+
+I dispositivi vengono valutati uno alla volta: fino a 5 minuti di Nikto per ogni porta web, più il tempo del modello. Con una rete
+intera la prima analisi può durare ore, ma i risultati arrivano in **Incident** man mano. Per iniziare in fretta autorizza pochi dispositivi.
 
 **Installazione finita.** Se qualcosa non torna, guarda [Problemi comuni](#problemi-comuni).
 
@@ -88,9 +90,10 @@ Per controllarle, scegli il dispositivo e premi **Analizza le porte**. Il risult
 |---|---|
 | Aprire la dashboard | <http://127.0.0.1:3000> |
 | Fermare CyberDash | `docker compose stop` |
-| Riavviarlo | `docker compose up -d` |
-| Aggiornarlo | `git pull`, poi `docker compose up -d --build`. Dati e impostazioni restano |
+| Riavviarlo | `./run.sh` |
+| Aggiornarlo | `git pull`, poi `./run.sh`. Dati e impostazioni restano |
 | Aggiornare le CVE (almeno una volta a settimana) | **Impostazioni → Vulnerabilità note → Controlla aggiornamenti** |
+| Ricalcolare un incident con i dati aggiornati | **Incident → Rivaluta**: rifà CVE, punteggio e report, senza ripetere Nikto |
 | Capire meglio un incident o una porta | Scheda **Chiedi al modello**: scegli l'argomento e scrivi la domanda ([dettagli](#chiedi-al-modello)) |
 | Cambiare modello o liberare spazio | **Impostazioni → Modello linguistico locale**: **Usa**, **Scarica e usa** o **Rimuovi** |
 | Vedere cosa sta facendo Nikto | In **Scansioni**, sotto la barra di Nikto, apri **Output grezzo di Nikto** |
@@ -102,7 +105,7 @@ Per controllarle, scegli il dispositivo e premi **Analizza le porte**. Il risult
 ### Significato dei risultati
 | Etichetta della porta | Significato |
 |---|---|
-| **Non analizzata** | Già aperta alla prima scansione: premi **Analizza le porte** |
+| **Non analizzata** | Mai controllata (prima scansione fatta con una versione precedente): premi **Analizza le porte** |
 | **In analisi** | Nikto, CVE o LLM sono ancora al lavoro |
 | **Non verificata** | Un controllo è mancato (Nikto interrotto o fallito, database CVE vuoto): l'avviso spiega quale |
 
@@ -125,7 +128,7 @@ docker compose up -d      # applica le modifiche
 | `OLLAMA_TIMEOUT_S` | `180` | Attesa massima di una risposta di Ollama |
 | `NIKTO_MAXTIME` | `300` | Durata massima di Nikto per porta (secondi). Al limite si ferma e consegna i rilievi già trovati |
 | `NIKTO_TUNING` | `x0456789cd` | Categorie di prove (opzione `-Tuning`). Il default esclude quelle su vecchie applicazioni PHP/CGI: circa 3.600 richieste invece di 7.400. `tutte` = nessuna esclusione |
-| `NIKTO_TIMEOUT_S` | `1800` | Dopo questo tempo senza risposta da `scanner-nikto`, l'incident prosegue senza Nikto |
+| `NIKTO_TIMEOUT_S` | `1800` | Se per questo tempo `scanner-nikto` non conclude nessun job, l'incident prosegue senza Nikto |
 | `WATCHER_INTERVAL_S` | `5` | Ogni quanto il backend controlla gli XML in arrivo |
 | `RETENTION_INTERVAL_S` | `3600` | Ogni quanto il backend cancella i dati più vecchi di `retentionDays` (vedi [Conservazione dei dati](#conservazione-dei-dati-rnf-10)) |
 | `ADMIN_USER`, `ADMIN_PASSWORD` | vuote (`admin` nel `.env.example`) | Facoltative: primo amministratore creato dal backend al primo avvio (password di almeno 12 caratteri). Vuote: si crea dal browser |
@@ -206,7 +209,8 @@ Nessuno dei due tocca `data/`: per cancellare utenti e storico vedi [Ripartire d
 ## Problemi comuni
 | Sintomo | Causa / soluzione |
 |---|---|
-| Un host risulta "Non analizzata" su tutte le porte | Normale: erano già aperte alla prima scansione. In Scansioni scegliere l'host e premere **Analizza le porte** ([passo 6](#6-controlla-la-prima-scansione)) |
+| Un host risulta "Non analizzata" su tutte le porte | La prima scansione è di una versione che la usava solo come riferimento. In Scansioni scegliere l'host e premere **Analizza le porte** ([passo 6](#6-controlla-la-prima-scansione)) |
+| Un host acceso risulta offline | La rete non rispondeva durante la scansione. Ripeterla da Scansioni. Al risveglio del PC dallo standby lo scanner aspetta 15 s, perché il Wi-Fi si ricolleghi |
 | Modifico un Dockerfile e non cambia nulla | Ricostruire: `docker compose build <servizio>` |
 | Nmap: `could not locate nse_main.lua` | Manca il pacchetto `nmap-scripts` nel Dockerfile |
 | Nikto: `executable file not found` | L'ENTRYPOINT deve essere `nikto.pl` |
@@ -270,7 +274,7 @@ Si possono ancora lanciare a mano con `docker compose run` (vedi [Scansioni a ma
 |---|---|---|---|
 | `default` (`SCAN_SUBNET`) | scanner-nmap, scanner-nikto, lab-nginx | sì, tramite NAT | gli scanner devono raggiungere la rete da monitorare |
 | `interna` (`internal: true`) | backend, ollama, dashboard | **no** | dati e LLM restano isolati |
-| `uscita` | backend, ollama-download (e mailpit, ollama-pull) | sì | feed CVE di NVD, server SMTP delle notifiche e modelli di Ollama |
+| `uscita` | backend, ollama-download (e mailpit, ollama-pull) | sì | feed CVE di NVD e dati di Debian, server SMTP delle notifiche e modelli di Ollama |
 | `web` | dashboard | sì | serve a pubblicare la porta 3000 (una rete `internal` non può pubblicarne) |
 
 - Gli scanner **non raggiungono** backend né Ollama: comunicano solo tramite file in `./data`, e accettano solo
@@ -279,13 +283,13 @@ Si possono ancora lanciare a mano con `docker compose run` (vedi [Scansioni a ma
   `ollama-download`, che condivide solo il volume dei modelli e non riceve mai dati della rete monitorata
   (`docker compose exec ollama ollama pull` qui non funziona).
 - L'unica porta pubblicata è quella della dashboard, solo su `127.0.0.1`. Il traffico in uscita del backend è limitato
-  al download dei feed CVE (solo su richiesta) e alle email verso il server SMTP configurato.
+  al download dei dati sulle CVE da NVD e Debian (solo su richiesta) e alle email verso il server SMTP configurato.
 
 **Scansionare la LAN reale.** Dalla rete Docker, Nmap raggiunge la LAN attraverso il NAT. Non c'è rilevamento ARP né
 indirizzo MAC, e alcuni host (o firewall) rispondono in modo diverso. Su **Linux** gli scanner possono usare la rete
 dell'host:
 ```bash
-docker compose -f docker-compose.yml -f docker-compose.hostnet.yml up -d
+./run.sh --rete-host     # per tornare alla rete di Docker: ./run.sh --rete-docker
 ```
 Su Windows e macOS (Docker Desktop) `network_mode: host` non dà accesso alla LAN reale: lì resta la rete Docker
 con il NAT (limite rispetto a RNF-7, da citare nella relazione).
@@ -314,7 +318,7 @@ data/status/*.json           heartbeat degli scanner (stato, ultimo aggiornament
 Il giro completo, verificato sul laboratorio:
 1. `scanner-nmap` scansiona le sottoreti di `scan.json` ogni `interval_min` minuti e scrive `periodica-<profilo>-<ora>.xml`;
 2. il backend (`backend/app/watcher.py`, ogni 5 s) lo importa come snapshot e lo confronta con lo storico;
-3. per ogni host con servizi nuovi apre un **incident**; per ogni servizio web scrive un job per `scanner-nikto`;
+3. per ogni host con servizi nuovi (alla prima scansione: con porte aperte) apre un **incident**; per ogni servizio web scrive un job per `scanner-nikto`;
 4. `scanner-nikto` esegue il job (`-ssl`/`-nossl` deciso dal TLS rilevato da Nmap) e scrive `nikto-<id>.xml`;
 5. il backend salva i rilievi nell'incident e lo correla con il database CVE offline (vedi sotto);
 6. calcola punteggio e gravità e fa valutare l'incident all'LLM locale (vedi [Valutazione con l'LLM](#valutazione-con-lllm)).
@@ -338,7 +342,7 @@ Nikto), ognuna con una barra di avanzamento e un pulsante **Blocca** (o **Annull
   ("in risposta" mentre il modello scrive). A report finito, l'incident segnala i controlli saltati: Nikto interrotto o
   fallito, database CVE vuoto.
 - Nella tabella delle porte il rischio è **Non verificata** se Nikto o il controllo CVE sono mancati, **In analisi** finché
-  l'incident non è pronto e **Non analizzata** per le porte già aperte alla prima scansione, che si
+  l'incident non è pronto e **Non analizzata** per le porte mai passate dai controlli, che si
   controllano su richiesta con **Analizza le porte** in Scansioni (apre un incident come per i servizi nuovi). Ripetere la scansione non
   rilancia Nikto se il servizio non è cambiato (RS-1.3): si usa **Ripeti scansione Nikto**, nell'avviso su Incident e
   Scansioni. L'incident torna in analisi e il suo report viene aggiornato.
@@ -363,24 +367,26 @@ Il backend riscrive subito `data/config/scan.json` e lo scanner parte (`docker c
 `scan.json` non va modificato a mano: il backend lo riallinea sempre alle impostazioni.
 
 ## Database CVE offline
-Le vulnerabilità note vengono cercate in un database locale (`data/cve.db`), costruito dai feed pubblici di NVD.
+Le vulnerabilità note vengono cercate in un database locale (`data/cve.db`), costruito dai feed pubblici di NVD
+e dai dati del Debian Security Tracker.
 Durante l'analisi non si contatta nessun servizio esterno (RNF-4). Per le CVE il download dei feed è l'**unico traffico in uscita**
 del sistema e non invia nulla sulla rete monitorata.
 
 **Dalla dashboard** (Impostazioni → Vulnerabilità note, `backend/app/cve/online.py`): **Controlla aggiornamenti** confronta le
 impronte dei feed con quelle pubblicate da NVD, senza scaricare le CVE. L'aggiornamento prende solo le modifiche recenti e le
 annate mancanti; se l'ultimo ha più di 7 giorni controlla tutte le annate, perché NVD tiene le modifiche recenti solo per 8. Se si
-annulla, le annate già importate restano. Gli incident già analizzati non vengono ricalcolati.
+annulla, le annate già importate restano. I dati Debian (circa 18 MB) si aggiornano al massimo una volta al giorno. Gli incident già
+analizzati cambiano solo premendo **Rivaluta**.
 
 **Da riga di comando:**
 ```bash
 docker compose exec backend python -m app.cve.update             # prima volta: tutte le annate dal 2002 (alcuni minuti)
-docker compose exec backend python -m app.cve.update --modified  # aggiornamento rapido: modifiche degli ultimi 8 giorni
+docker compose exec backend python -m app.cve.update --modified  # aggiornamento rapido: ultimi 8 giorni e dati Debian
 docker compose exec backend python -m app.cve.update --status    # quante CVE contiene
 ```
 - Si salvano solo le CVE che riguardano **applicazioni** (parte `a` del CPE), con CVSS, descrizione e criteri di versione.
   Esempio misurato: l'annata 2021 contiene 23.501 CVE, ne vengono salvate 16.076 in circa 6 s, per circa 15 MB.
-- Ogni feed viene verificato con lo SHA-256 pubblicato da NVD e importato in un'unica transazione (o tutto o niente).
+- Ogni feed NVD viene verificato con lo SHA-256 pubblicato da NVD e importato in un'unica transazione (o tutto o niente).
   I feed già importati non vengono riscaricati; una CVE non viene mai sovrascritta da una sua versione più vecchia.
 - Senza Internet: `python -m app.cve.update --file nvdcve-2.0-2024.json.gz` (file scaricato altrove e copiato in `data/`).
 - Se il database è vuoto, gli incident proseguono senza CVE e il backend lo segnala nei log.
@@ -391,9 +397,25 @@ docker compose exec backend python -m app.cve.update --status    # quante CVE co
 diversi in Nmap e in NVD (nginx: `igor_sysoev` → `f5`): sono elencati in `VENDOR_ALIASES`.
 Verificato sul laboratorio: un host con `nginx:1.19-alpine` riceve CVE-2021-23017 (7.7) e CVE-2021-3618 (7.4).
 
+**Pacchetti Debian** (`backend/app/cve/debian.py`). Debian corregge le vulnerabilità senza cambiare la versione del software, quindi
+con i soli dati NVD un Raspberry Pi aggiornato può sembrare critico. Se il servizio mostra la revisione del pacchetto
+(es. `OpenSSH 10.0p2 Debian 7+deb13u4`), ogni CVE viene confrontata con la valutazione di Debian:
+
+| Per Debian la CVE è… | Effetto |
+|---|---|
+| già corretta nella revisione installata, mai presente nella release o senza importanza (`unimportant`) | esclusa |
+| non associata al pacchetto, dopo almeno 90 giorni dalla pubblicazione | esclusa |
+| aperta ma minore (`Minor issue`) | resta in elenco; nel punteggio conta al massimo 5 |
+| aperta, ancora da valutare, o corretta in una revisione più nuova di quella installata | peso pieno |
+
+Le CVE escluse sono elencate nell'incident. Per questi pacchetti il consiglio è aggiornare il sistema con `apt`, non installare la
+versione indicata da NVD. Oggi vale solo per OpenSSH, il servizio di cui si legge la revisione dalla rete (altri si aggiungono in `PACKAGES`),
+e per le release presenti nei dati di Debian. Ci si fida della revisione dichiarata dal servizio.
+
 **Limiti** (da tenere presenti nella lettura dei risultati):
 - senza CPE con versione (servizio non riconosciuto da Nmap) non si può correlare;
-- le distribuzioni Linux correggono le vulnerabilità senza cambiare versione (es. OpenSSH di Ubuntu): possibili falsi positivi;
+- le distribuzioni Linux correggono le vulnerabilità senza cambiare versione (es. OpenSSH di Ubuntu): per i pacchetti che non rientrano nel
+  controllo Debian qui sopra sono possibili falsi positivi;
 - delle configurazioni NVD "applicazione su un certo sistema operativo" si considera solo l'applicazione;
 - per un singolo servizio si conservano al massimo le 50 CVE più gravi.
 
@@ -402,13 +424,13 @@ Ogni incident passa per queste fasi: `nikto` → `cve` → `llm` → `completo`.
 
 **Punteggio e gravità li calcola il backend** (`backend/app/scoring.py`), non l'LLM, che potrebbe inventare numeri:
 - esposizione: 10 punti per il servizio nuovo + 5 per ogni rilievo Nikto, fino a 45 (al massimo "media");
-- CVE: CVSS più alto × 10, + 2 per ogni altra CVE con CVSS ≥ 7 (fino a +10);
+- CVE: CVSS più alto × 10, + 2 per ogni altra CVE con CVSS ≥ 7 (fino a +10); una CVE minore per Debian conta al massimo 5;
 - punteggio = il maggiore dei due (massimo 100). Gravità: ≥ 90 critica, ≥ 70 alta, ≥ 40 media, altrimenti bassa.
 
 **L'LLM spiega e consiglia** (`backend/app/llm.py`). Riceve un pacchetto già filtrato, non i log grezzi:
 servizi cambiati, rilievi Nikto, fino a 10 CVE con la versione che le corregge, il punteggio e il suo motivo.
 La risposta è vincolata a uno schema JSON (parametro `format` di Ollama): descrizione del rischio e 2-3 mitigazioni.
-Viene scartata se non rispetta lo schema o se cita CVE che non sono nei dati; in quel caso si riprova.
+L'urgenza di un'azione non supera mai la gravità dell'incident. La risposta viene scartata se non rispetta lo schema o se cita CVE che non sono nei dati; in quel caso si riprova.
 Se Ollama non risponde si riprova dopo 1 e 5 minuti. Dopo 3 tentativi l'incident riceve un report costruito da regole
 fisse, con il campo `model` impostato a "nessuno (regole automatiche)", così non resta bloccato.
 
@@ -562,10 +584,11 @@ il JSON ha gli stessi campi (camelCase) di `ui/cyberdash/lib/types.ts`, verifica
 | `GET /settings`, `PUT /settings` | `getSettings()`, `saveSettings()` | Errori 422 campo per campo: `{"errors": {"intervalMin": "..."}}`. Il salvataggio aggiorna subito `scan.json` |
 | `GET /hosts` | `getHosts()` | Ultima scansione di ogni host; `warning` = online con incident aperti |
 | `PATCH /hosts/{ip}` | ruolo dell'host | `{"role": "File server"}` |
-| `POST /hosts/{ip}/analyze` | `analyzeHost()` | Analizza le porte già aperte alla prima scansione e mai controllate. 202 con l'incident; 404 host sconosciuto, 409 se è offline o non c'è nulla da analizzare, 422 se non è autorizzato |
+| `POST /hosts/{ip}/analyze` | `analyzeHost()` | Analizza le porte mai controllate. 202 con l'incident; 404 host sconosciuto, 409 se è offline o non c'è nulla da analizzare, 422 se non è autorizzato |
 | `GET /snapshots?limit=50`, `GET /snapshots/S-12` | `getSnapshots()` (ultimi 100) | Dal più recente |
 | `GET /history?limit=20` | `getHistory()` (ultimi 100) | Snapshot + confronto + stato reale di ogni fase della pipeline + incident |
 | `GET /incidents`, `GET /incidents/INC-0001` | `getIncidents()` | Solo incident completi; filtri `status`, `host`; `pending=true` include quelli in analisi |
+| `POST /incidents/INC-0001/reanalyze` | `reanalyzeIncident()` | Rifà CVE, punteggio e report con i dati attuali. 202; 409 se è già in analisi o il database CVE è vuoto |
 | `GET /incidents/in-progress` | `getActivity()` | Incident in analisi con lo stato di Nikto, CVE e LLM. Mentre il modello risponde, LLM è `in risposta` |
 | `POST /incidents/INC-0001/nikto` | `retryNikto()` | Ripete Nikto dove è stato interrotto o è fallito, poi rifà CVE e report. 202; 409 se è già in analisi o non serve, 422 se l'host non è più autorizzato |
 | `PATCH /incidents/INC-0001` | `updateIncidentStatus()` | `{"status": "in analisi"}` |
@@ -575,7 +598,7 @@ il JSON ha gli stessi campi (camelCase) di `ui/cyberdash/lib/types.ts`, verifica
 | `GET /scans/{id}/output` | `getScanOutput()` | Output grezzo di Nikto mentre lavora (ultimi 64 KB). 404 se quella scansione non è in corso |
 | `GET /models` | `getModels()` | Modelli in elenco e installati, con l'avanzamento del download. 503 se Ollama non risponde |
 | `POST /models/use` | `chooseModel()` | `{"model": "qwen3:8b"}`: lo usa; se manca lo scarica e poi lo attiva. 409 se è in corso un altro download, 422 se non è in elenco |
-| `GET /cve`, `POST /cve/check` | `getCveStatus()`, `checkCveUpdates()` | Stato del database CVE; confronto con NVD. 502 se NVD non risponde |
+| `GET /cve`, `POST /cve/check` | `getCveStatus()`, `checkCveUpdates()` | Stato del database CVE; confronto con NVD e Debian. 502 se non rispondono |
 | `POST /cve/update`, `POST /cve/stop` | `startCveUpdate()`, `stopCveUpdate()` | Avvia (202; 409 se è già in corso) o annulla l'aggiornamento |
 | `POST /chat` | `app/api/chat/route.ts` | `{"subject": "INC-0002", "messages": [{"role": "user", "content": "..."}]}`; `subject` vuoto = tutta la rete. Risposta in streaming, un evento JSON per riga |
 | `POST /models/stop`, `POST /models/remove` | `stopModelDownload()`, `removeModel()` | Annulla il download; cancella un modello (409 mentre sta rispondendo) |
@@ -627,7 +650,7 @@ Prova **end-to-end** sullo stack avviato, con le misure dei requisiti (RNF-1, RN
 | `backend/app/parsers/nikto.py` | XML di Nikto → rilievi (scarta i segnaposto difettosi di Nikto 2.1.6) |
 | `backend/app/snapshots.py` | Salva la scansione come snapshot; gli host noti assenti dall'XML diventano **offline** (Nmap non riporta gli host spenti) |
 | `backend/app/diff.py` | Confronto con l'**ultimo stato noto** di ogni host: porte aperte, chiuse, servizi cambiati |
-| `backend/app/pipeline.py` | Regole RS-1.3/1.4: nessuna variazione → solo storico; porta web → Nikto; porta non web → CVE diretto |
+| `backend/app/pipeline.py` | Regole RS-1.3/1.4: prima scansione → tutte le porte aperte; nessuna variazione → solo storico; porta web → Nikto; porta non web → CVE diretto |
 
 **Ultimo stato noto.** Ogni scansione si confronta con l'ultimo stato noto dell'host (`known_state` in
 `backend/app/snapshots.py`), non solo con la scansione precedente:

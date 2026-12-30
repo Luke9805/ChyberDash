@@ -30,6 +30,7 @@ JOBS="$DATA/jobs/nmap"
 OUT="$DATA/scans/incoming"
 STATUS="$DATA/status"
 POLL=${POLL_SECONDS:-5}
+WAKE_DELAY=15 # dopo lo standby del PC: il tempo di ricollegarsi alla rete
 
 mkdir -p "$JOBS/done" "$JOBS/failed" "$JOBS/cancelled" "$OUT" "$STATUS"
 
@@ -220,6 +221,14 @@ while :; do
 
   rm -f "$JOBS"/*.cancel # nessuna scansione attiva: eventuali richieste sono arrivate troppo tardi
   heartbeat "in attesa" "$next"
+  before=$(date +%s)
   sleep "$POLL" &
   wait $!
+  # Un'attesa molto più lunga del previsto vuol dire che il PC era in standby. Al risveglio il Wi-Fi non è
+  # ancora collegato: una scansione immediata darebbe per spenti gli host accesi.
+  if [ $(($(date +%s) - before)) -gt $((POLL + 20)) ]; then
+    log "ripresa dopo uno standby: attendo $WAKE_DELAY s che torni la rete"
+    sleep "$WAKE_DELAY" &
+    wait $!
+  fi
 done

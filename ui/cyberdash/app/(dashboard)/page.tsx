@@ -10,8 +10,8 @@ import { SEVERITY_ORDER, severityRank } from '@/lib/severity'
 function FirstRun({ subnets, intervalMin }: { subnets: string[]; intervalMin: number }) {
   const steps = [
     { done: subnets.length > 0, title: 'Autorizza le sottoreti da monitorare', text: subnets.length ? `Autorizzate: ${subnets.join(', ')}.` : 'Di default nessuna rete viene scansionata. Indica le sottoreti in notazione CIDR nelle Impostazioni.', href: '/impostazioni', link: 'Impostazioni' },
-    { done: false, title: 'Attendi la prima scansione periodica', text: `scanner-nmap parte subito dopo il salvataggio e poi ripete la scansione ogni ${intervalMin} minuti. Il primo snapshot fa da riferimento (baseline).`, href: '/scansioni', link: 'Oppure avvia una scansione manuale' },
-    { done: false, title: 'Ricevi gli incident', text: 'Dalle scansioni successive, ogni porta o servizio nuovo passa da Nikto (se web), dalla correlazione CVE e dall\'LLM locale.', href: '/incident', link: 'Incident' },
+    { done: false, title: 'Attendi la prima scansione periodica', text: `scanner-nmap parte subito dopo il salvataggio e poi ripete la scansione ogni ${intervalMin} minuti. La prima volta controlla tutte le porte aperte.`, href: '/scansioni', link: 'Oppure avvia una scansione manuale' },
+    { done: false, title: 'Ricevi gli incident', text: 'Le porte aperte della prima scansione, e poi ogni servizio nuovo o modificato, passano da Nikto (se web), dalla correlazione CVE e dall\'LLM locale.', href: '/incident', link: 'Incident' },
   ]
   return (
     <div className="content">

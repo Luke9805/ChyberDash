@@ -154,10 +154,10 @@ def pipeline_out(snapshot: models.Snapshot, diff: SnapshotDiff, incidents: list[
     stages = [_stage("Nmap", "ok", f"{_plural(len(snapshot.hosts), 'host', 'host')} · {snapshot.duration_s:.1f} s")]
     skipped = lambda *names_notes: [_stage(name, "saltata", note) for name, note in names_notes]  # noqa: E731
 
-    # Con un'analisi chiesta dall'amministratore ci sono incident anche senza variazioni.
+    # Alla prima scansione, o con un'analisi chiesta dall'amministratore, ci sono incident anche senza variazioni.
     unchanged = diff.baseline or not diff.has_changes
     if unchanged:
-        stages.append(_stage("Confronto", "ok", "Snapshot iniziale" if diff.baseline else "Nessuna variazione"))
+        stages.append(_stage("Confronto", "ok", "Prima scansione" if diff.baseline else "Nessuna variazione"))
     if unchanged and not incidents:
         stages += skipped(("Nikto", "Storico aggiornato"), ("CVE", "—"), ("LLM", "—"), ("Notifica", "—"))
         return PipelineRunOut(snapshot_id=snapshot_code(snapshot.id), stages=stages)

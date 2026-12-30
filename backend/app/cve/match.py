@@ -6,8 +6,8 @@ quella esatta o con l'intervallo indicato.
 
 Limiti noti (da citare nella relazione):
 - serve il CPE di Nmap con una versione: senza, il servizio non viene correlato;
-- le distribuzioni Linux applicano patch di sicurezza senza cambiare versione
-  (es. OpenSSH 8.2p1 di Ubuntu): possibili falsi positivi;
+- le distribuzioni Linux applicano patch di sicurezza senza cambiare versione: per i pacchetti Debian
+  riconoscibili si usa la valutazione di Debian (debian.py), per gli altri (es. Ubuntu) restano possibili falsi positivi;
 - delle configurazioni NVD "applicazione AND sistema operativo" si considera solo l'applicazione.
 """
 
@@ -21,7 +21,7 @@ from sqlmodel import Session, select
 
 from .. import models
 from ..severity import severity_from_cvss
-from . import versions
+from . import debian, versions
 from .db import cpe_match, cve
 
 log = logging.getLogger("cyberdash.cve")
@@ -121,14 +121,15 @@ def service_cpe(port: models.Port) -> tuple[Cpe, str] | None:
 
 
 def correlate_incident(session: Session, connection: Connection, incident: models.Incident) -> int:
-    """Aggiunge all'incident le CVE dei suoi servizi. Restituisce quante ne ha trovate."""
+    """Assegna all'incident le CVE dei suoi servizi, al posto di quelle di un'analisi precedente. Restituisce quante sono."""
     host_scan = session.exec(
         select(models.HostScan).where(models.HostScan.snapshot_id == incident.snapshot_id, models.HostScan.ip == incident.host)
     ).first()
     if host_scan is None:
         return 0
-    known = {match.cve_id for match in incident.cves}
-    found = 0
+    incident.cves.clear()
+    known: set[str] = set()
+    excluded: set[str] = set()
     for port in host_scan.ports:
         if port.port not in incident.ports:
             continue
@@ -138,6 +139,12 @@ def correlate_incident(session: Session, connection: Connection, incident: model
             continue
         cpe, version = service
         hits = find_cves(connection, cpe, version)
+        banner = debian.parse_banner(port.version)
+        verdicts: dict[str, debian.Verdict] = {}
+        if installed := debian.find_installed(connection, cpe.product, port.version):
+            verdicts = {hit.cve_id: installed.verdict(hit.cve_id, hit.published) for hit in hits}
+            excluded |= {cve_id for cve_id, verdict in verdicts.items() if verdict == "esclusa"}
+            hits = [hit for hit in hits if verdicts[hit.cve_id] != "esclusa"]
         if len(hits) > MAX_PER_SERVICE:
             log.info("INC-%04d porta %s: %d CVE, salvate le %d più gravi", incident.id, port.port, len(hits), MAX_PER_SERVICE)
         for hit in hits[:MAX_PER_SERVICE]:
@@ -152,8 +159,11 @@ def correlate_incident(session: Session, connection: Connection, incident: model
                     product=port.product or cpe.product,
                     version=version,
                     summary=hit.summary,
-                    fixed_version=hit.fixed_in,
+                    # Un pacchetto si aggiorna con la distribuzione, non installando la versione indicata da NVD.
+                    fixed_version=None if banner else hit.fixed_in,
+                    distro=banner.distro if banner else None,
+                    minor=verdicts.get(hit.cve_id) == "minore",
                 )
             )
-            found += 1
-    return found
+    incident.cves_excluded = sorted(excluded - known)
+    return len(incident.cves)

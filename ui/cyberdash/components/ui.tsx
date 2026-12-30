@@ -13,7 +13,7 @@ const CHECK_TITLE: Record<PortCheck['status'], string> = {
   verificata: 'Tutti i controlli previsti sono stati eseguiti',
   'in analisi': 'Analisi non ancora finita',
   'non verificata': 'Controlli incompleti: Nikto interrotto o fallito, oppure database CVE vuoto',
-  'non analizzata': 'Presente dalla prima scansione: si analizzano solo le porte nuove o modificate',
+  'non analizzata': 'Mai controllata: premi «Analizza le porte» nella pagina dell\'host',
 }
 
 /** Un controllo mancante conta solo se non è già emerso un rischio almeno medio. */

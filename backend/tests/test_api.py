@@ -25,6 +25,7 @@ from app.llm import LlmWorker
 from app.main import app
 from app.notify import Mailer, SmtpConfig
 from app.watcher import QueueWatcher
+from conftest import known_network
 from test_cve import OLD_NGINX, SAMPLE
 from test_llm import GOOD_ANSWER, chat_reply, ollama
 
@@ -89,8 +90,7 @@ def run_lab(engine, data, cve_engine, *, evaluate: bool = True) -> None:
     watcher = QueueWatcher(engine, data, cve_engine=cve_engine)
     incoming = data / "scans" / "incoming"
     incoming.mkdir(parents=True)
-    shutil.copy(FIXTURES / "nmap-baseline.xml", incoming / "periodica-servizi-1.xml")
-    watcher.run_once()
+    known_network(engine)
     (incoming / "periodica-servizi-2.xml").write_text(OLD_NGINX)
     watcher.run_once()
     [job] = (data / "jobs" / "nikto").glob("*.json")
@@ -156,7 +156,7 @@ def test_history_shows_diff_and_pipeline(client, engine, data, cve_engine):
 
     assert s1["diff"]["fromId"] is None and not s1["diff"]["hasChanges"]
     assert s1["pipeline"]["stages"][0]["name"] == "Nmap" and s1["pipeline"]["stages"][0]["note"].startswith("2 host · ")
-    assert s1["pipeline"]["stages"][1] == {"name": "Confronto", "status": "ok", "note": "Snapshot iniziale"}
+    assert s1["pipeline"]["stages"][1] == {"name": "Confronto", "status": "ok", "note": "Prima scansione"}
     assert all(st["status"] == "saltata" for st in s1["pipeline"]["stages"][2:])
 
     diff = {h["ip"]: h for h in s2["diff"]["hosts"]}
@@ -191,9 +191,9 @@ def test_analysis_after_nikto_is_stopped(client, engine, data):
     watcher = QueueWatcher(engine, data)  # senza database CVE
     incoming = data / "scans" / "incoming"
     incoming.mkdir(parents=True)
-    for number, content in enumerate(((FIXTURES / "nmap-baseline.xml").read_text(), OLD_NGINX), start=1):
-        (incoming / f"periodica-servizi-{number}.xml").write_text(content)
-        watcher.run_once()
+    known_network(engine)
+    (incoming / "periodica-servizi-2.xml").write_text(OLD_NGINX)
+    watcher.run_once()
 
     def checks():
         web1 = next(host for host in client.get("/hosts").json() if host["ip"] == "172.30.99.10")
@@ -244,9 +244,9 @@ def test_retry_nikto(client, engine, data, cve_engine):
     watcher = QueueWatcher(engine, data, cve_engine=cve_engine)
     incoming = data / "scans" / "incoming"
     incoming.mkdir(parents=True)
-    for number, content in enumerate(((FIXTURES / "nmap-baseline.xml").read_text(), OLD_NGINX), start=1):
-        (incoming / f"periodica-servizi-{number}.xml").write_text(content)
-        watcher.run_once()
+    known_network(engine)
+    (incoming / "periodica-servizi-2.xml").write_text(OLD_NGINX)
+    watcher.run_once()
     jobs = data / "jobs" / "nikto"
     llm = LlmWorker(engine, ollama(lambda body: chat_reply(GOOD_ANSWER))[0])
     retry = "/incidents/INC-0001/nikto"
@@ -285,12 +285,11 @@ def test_retry_nikto(client, engine, data, cve_engine):
 
 
 def test_analyze_ports_of_the_baseline(client, engine, data, cve_engine):
-    """Le porte già aperte alla prima scansione si analizzano solo su richiesta."""
+    """Prima scansione fatta con una versione che non analizzava: le porte si controllano su richiesta."""
     watcher = QueueWatcher(engine, data, cve_engine=cve_engine)
     incoming = data / "scans" / "incoming"
     incoming.mkdir(parents=True)
-    shutil.copy(FIXTURES / "nmap-baseline.xml", incoming / "periodica-servizi-1.xml")
-    watcher.run_once()
+    known_network(engine)
     url = "/hosts/172.30.99.10/analyze"
     assert client.post(url).status_code == 422  # rete non autorizzata
     with Session(engine) as session:
@@ -318,7 +317,7 @@ def test_analyze_ports_of_the_baseline(client, engine, data, cve_engine):
     assert incident["ports"] == [80]
     [entry] = client.get("/history").json()
     stages = {stage["name"]: (stage["status"], stage["note"]) for stage in entry["pipeline"]["stages"]}
-    assert stages["Confronto"] == ("ok", "Snapshot iniziale") and stages["Nikto"][1] == "Interrotto dall'utente"
+    assert stages["Confronto"] == ("ok", "Prima scansione") and stages["Nikto"][1] == "Interrotto dall'utente"
     assert stages["LLM"][0] == "ok"
 
 
@@ -444,7 +443,7 @@ def test_manual_scan_by_known_hostname(client, engine, data):
 def test_scan_files_listing(client, engine, data, cve_engine):
     run_lab(engine, data, cve_engine)
     files = client.get("/scans/files").json()
-    assert files["nmap"] == [] and len(files["archivio"]["nmap"]) == 3 and len(files["archivio"]["nikto"]) == 1
+    assert files["nmap"] == [] and len(files["archivio"]["nmap"]) == 2 and len(files["archivio"]["nikto"]) == 1
 
 
 # ───────────── stato dei componenti ─────────────

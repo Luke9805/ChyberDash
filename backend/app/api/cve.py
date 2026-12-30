@@ -35,12 +35,12 @@ def cve_status(engine: CveEngineDep, updates: CveUpdatesDep):
 
 @router.post("/check", response_model=CveCheckOut, response_model_by_alias=True)
 def check_updates(engine: CveEngineDep, check: CveCheckDep):
-    """Chiede a NVD se ci sono dati più recenti. Non scarica le CVE e non invia nulla sulla rete monitorata."""
+    """Chiede a NVD e a Debian se ci sono dati più recenti. Non scarica le CVE e non invia nulla sulla rete monitorata."""
     try:
         result = check(engine)
     except OSError as error:
         log.warning("controllo aggiornamenti CVE: %s", error)
-        raise HTTPException(502, "NVD non risponde: controlla il collegamento a Internet e riprova.") from error
+        raise HTTPException(502, "NVD o Debian non rispondono: controlla il collegamento a Internet e riprova.") from error
     return CveCheckOut(available=result.available, size_bytes=result.size_bytes)
 
 

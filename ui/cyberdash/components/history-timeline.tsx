@@ -59,7 +59,7 @@ export function HistoryTimeline({ entries, hosts, retentionDays }: { entries: Hi
                   <div>
                     <strong>
                       {!entry.diff.fromId
-                        ? 'Snapshot iniziale (baseline)'
+                        ? 'Prima scansione · analizzate tutte le porte aperte'
                         : changed
                           ? `Variazione rilevata · ${pluralize(countChanges({ ...entry.diff, hosts: entry.hostDiffs }))}`
                           : 'Nessuna variazione · storico aggiornato'}

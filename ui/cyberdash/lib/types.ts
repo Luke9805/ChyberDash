@@ -78,6 +78,10 @@ export type CveMatch = {
   summary: string
   /** Prima versione non vulnerabile secondo NVD, se nota. */
   fixedVersion?: string
+  /** Debian, Raspbian o Ubuntu: il servizio è un pacchetto della distribuzione. */
+  distro?: string | null
+  /** Minore secondo Debian: nel punteggio pesa meno del suo CVSS. */
+  minor: boolean
 }
 
 export type Mitigation = {
@@ -113,6 +117,8 @@ export type Incident = {
   nikto: NiktoFinding[]
   rawNikto?: string
   cves: CveMatch[]
+  /** CVE della stessa versione, già corrette o non rilevanti nel pacchetto Debian installato. */
+  cvesExcluded: string[]
   /** false: database CVE vuoto, le CVE non sono state controllate. Assente negli incident più vecchi. */
   cveChecked?: boolean | null
   llm: LlmReport
@@ -230,7 +236,7 @@ export type EngineStatus = {
 /** Cosa si sa davvero di una porta aperta: senza incident non vuol dire sicura. */
 export type PortCheck = {
   port: number
-  /** "non analizzata": presente dalla prima scansione. "non verificata": Nikto interrotto o fallito, o database CVE vuoto. */
+  /** "non analizzata": mai passata dai controlli. "non verificata": Nikto interrotto o fallito, o database CVE vuoto. */
   status: 'verificata' | 'in analisi' | 'non verificata' | 'non analizzata'
   nikto: boolean
   severity: Severity | null

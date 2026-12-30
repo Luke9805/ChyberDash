@@ -1,12 +1,12 @@
-"""Aggiornamento del database CVE offline dai feed NVD.
+"""Aggiornamento del database CVE offline dai feed NVD e dal Debian Security Tracker.
 
 È l'unico traffico in uscita del sistema: scarica dati pubblici e non invia nulla
 sulla rete monitorata (nessun IP, servizio o versione rilevata).
 
 Uso (dal container del backend):
-    python -m app.cve.update                     # tutte le annate dal 2002 + "modified"
+    python -m app.cve.update                     # tutte le annate dal 2002 + "modified" + Debian
     python -m app.cve.update --years 2015-2026   # solo alcune annate
-    python -m app.cve.update --modified          # solo le modifiche degli ultimi 8 giorni
+    python -m app.cve.update --modified          # solo le modifiche degli ultimi 8 giorni + Debian
     python -m app.cve.update --file feed.json.gz # import da file, senza Internet
     python -m app.cve.update --status            # cosa contiene il database
 
@@ -14,6 +14,7 @@ I feed già importati con lo stesso SHA-256 non vengono riscaricati.
 """
 
 import argparse
+import hashlib
 import logging
 import os
 import sys
@@ -29,6 +30,7 @@ from sqlalchemy.dialects.sqlite import insert as sqlite_insert
 from sqlalchemy.engine import Connection, Engine
 
 from ..jobqueue import DATA_DIR
+from . import debian
 from .db import cpe_match, cve, feed, init_cve_db, make_cve_engine
 from .feed import CveRecord, HashingReader, iter_records, open_feed, parse_meta
 
@@ -105,13 +107,26 @@ def import_file(engine: Engine, path: Path, *, name: str, expected_sha256: str |
         if expected_sha256 and sha256 != expected_sha256.upper():
             raise FeedIntegrityError(f"{path.name}: SHA-256 {sha256} diverso da quello di NVD {expected_sha256}")
         total = connection.execute(select(func.count()).select_from(cve)).scalar_one()
-        connection.execute(
-            sqlite_insert(feed)
-            .values(name=name, sha256=sha256, imported_at=_now(), cve_count=stats["salvate"])
-            .on_conflict_do_update(index_elements=["name"], set_={"sha256": sha256, "imported_at": _now(), "cve_count": stats["salvate"]})
-        )
+        _record_feed(connection, name, sha256, stats["salvate"])
     log.info("%s: %s in %.0f s (totale nel database: %d CVE)", name, stats, time.monotonic() - started, total)
     return stats
+
+
+def import_debian(engine: Engine, path: Path, *, sha256: str) -> dict[str, int]:
+    init_cve_db(engine)
+    try:
+        with engine.begin() as connection:
+            count = debian.import_tracker(connection, path)
+            _record_feed(connection, debian.FEED, sha256, count)
+    except ValueError as error:
+        raise FeedIntegrityError(str(error)) from error
+    log.info("%s: valutazioni di %d CVE", debian.FEED, count)
+    return {"salvate": count}
+
+
+def _record_feed(connection: Connection, name: str, sha256: str, count: int) -> None:
+    values = {"sha256": sha256, "imported_at": _now(), "cve_count": count}
+    connection.execute(sqlite_insert(feed).values(name=name, **values).on_conflict_do_update(index_elements=["name"], set_=values))
 
 
 def _now() -> str:
@@ -134,10 +149,10 @@ def _get(url: str, *, attempts: int = 3, timeout: float = 120) -> bytes | None:
     return None
 
 
-def _download(url: str, target: Path) -> None:
+def _download(url: str, target: Path, headers: dict[str, str] | None = None) -> None:
     target.parent.mkdir(parents=True, exist_ok=True)
     tmp = target.with_name(f".{target.name}.tmp")
-    request = urllib.request.Request(url, headers={"User-Agent": USER_AGENT})
+    request = urllib.request.Request(url, headers={"User-Agent": USER_AGENT, **(headers or {})})
     with urllib.request.urlopen(request, timeout=120) as response, open(tmp, "wb") as out:
         while chunk := response.read(1 << 20):
             out.write(chunk)
@@ -145,11 +160,24 @@ def _download(url: str, target: Path) -> None:
 
 
 def feed_path(name: str, feeds_dir: Path) -> Path:
-    return feeds_dir / f"nvdcve-2.0-{name}.json.gz"
+    return feeds_dir / ("debian-tracker.json.gz" if name == debian.FEED else f"nvdcve-2.0-{name}.json.gz")
+
+
+GZIP = {"Accept-Encoding": "gzip"}  # 18 MB invece di 106
+
+
+def _debian_meta(timeout: float) -> dict[str, str]:
+    """Debian non pubblica un'impronta: la data dell'ultima modifica ne fa le veci."""
+    request = urllib.request.Request(debian.URL, method="HEAD", headers={"User-Agent": USER_AGENT, **GZIP})
+    with urllib.request.urlopen(request, timeout=timeout) as response:
+        modified, size = response.headers.get("Last-Modified", ""), response.headers.get("Content-Length", "0")
+    return {"sha256": hashlib.sha256(modified.encode()).hexdigest().upper() if modified else "", "gzSize": size}
 
 
 def feed_meta(name: str, *, attempts: int = 1, timeout: float = 15) -> dict[str, str] | None:
     """Impronta e dimensione del feed pubblicato. None se è l'annata in corso e NVD non l'ha ancora pubblicata."""
+    if name == debian.FEED:
+        return _debian_meta(timeout)
     try:
         return parse_meta(_get(f"{FEED_URL}/nvdcve-2.0-{name}.meta", attempts=attempts, timeout=timeout).decode())
     except urllib.error.HTTPError as error:
@@ -159,7 +187,7 @@ def feed_meta(name: str, *, attempts: int = 1, timeout: float = 15) -> dict[str,
 
 
 def update_feed(engine: Engine, name: str, *, feeds_dir: Path, keep: bool = False) -> dict[str, int] | None:
-    """Scarica e importa nvdcve-2.0-<name>.json.gz, se è cambiato dall'ultimo import."""
+    """Scarica e importa un feed di NVD ("2021", "modified") o i dati "debian", se è cambiato dall'ultimo import."""
     init_cve_db(engine)
     meta = feed_meta(name, attempts=3, timeout=120)
     if meta is None:
@@ -174,8 +202,11 @@ def update_feed(engine: Engine, name: str, *, feeds_dir: Path, keep: bool = Fals
 
     path = feed_path(name, feeds_dir)
     log.info("%s: download (%s MB compressi)", name, round(int(meta.get("gzSize", 0)) / 1e6, 1))
-    _download(f"{FEED_URL}/nvdcve-2.0-{name}.json.gz", path)
     try:
+        if name == debian.FEED:
+            _download(debian.URL, path, GZIP)
+            return import_debian(engine, path, sha256=sha256)
+        _download(f"{FEED_URL}/nvdcve-2.0-{name}.json.gz", path)
         return import_file(engine, path, name=name, expected_sha256=sha256 or None)
     finally:
         if not keep:
@@ -205,8 +236,8 @@ def _years(spec: str) -> list[int]:
 def main(argv: list[str] | None = None) -> int:
     parser = argparse.ArgumentParser(prog="python -m app.cve.update", description="Aggiorna il database CVE offline dai feed NVD")
     parser.add_argument("--years", type=_years, help=f"annate da scaricare, es. 2015-{datetime.now().year} (default: tutte)")
-    parser.add_argument("--modified", action="store_true", help="solo il feed delle modifiche recenti")
-    parser.add_argument("--feed", help='un solo feed: "modified" o un\'annata (lo usa la dashboard)')
+    parser.add_argument("--modified", action="store_true", help="solo le modifiche recenti e i dati Debian")
+    parser.add_argument("--feed", help='un solo feed: "modified", "debian" o un\'annata (lo usa la dashboard)')
     parser.add_argument("--file", type=Path, action="append", default=[], help="importa un feed già scaricato (.json o .json.gz)")
     parser.add_argument("--keep", action="store_true", help="conserva i feed scaricati in data/cve/feeds")
     parser.add_argument("--status", action="store_true", help="mostra il contenuto del database")
@@ -230,7 +261,7 @@ def main(argv: list[str] | None = None) -> int:
             update_feed(engine, args.feed, feeds_dir=DATA_DIR / "cve" / "feeds", keep=args.keep)
             return 0
         names = [] if args.modified else [str(year) for year in (args.years or range(FIRST_YEAR, datetime.now().year + 1))]
-        names.append("modified")  # sempre per ultimo: contiene le correzioni più recenti
+        names += ["modified", debian.FEED]  # "modified" dopo le annate: contiene le correzioni più recenti
         for name in names:
             update_feed(engine, name, feeds_dir=DATA_DIR / "cve" / "feeds", keep=args.keep)
     except (OSError, FeedIntegrityError) as error:

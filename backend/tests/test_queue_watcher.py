@@ -15,7 +15,8 @@ from sqlmodel import Session, select
 
 from app import jobqueue, models
 from app.models import utcnow
-from app.watcher import QueueWatcher, incident_title, kind_and_profile
+from app.watcher import NO_ANSWER, QueueWatcher, incident_title, kind_and_profile
+from conftest import known_network
 
 FIXTURES = Path(__file__).parent / "fixtures"
 NON_WEB_8080 = '<service name="http" product="nginx" version="1.27.5" method="probed" conf="10"><cpe>cpe:/a:igor_sysoev:nginx:1.27.5</cpe></service></port>'
@@ -106,13 +107,49 @@ def test_filename_tells_kind_and_profile():
     assert kind_and_profile("test.xml") == ("manuale", "servizi")  # lanciata a mano con docker compose run
 
 
-def test_lab_scenario_through_the_queue(engine, data, watcher):
-    # 1. Prima scansione: baseline, nessun incident.
+def test_first_scan_checks_every_open_port(engine, data, watcher):
     drop_nmap(data, "nmap-baseline.xml", "periodica-servizi-1.xml")
     report = watcher.run_once()
-    assert len(report.snapshots) == 1 and report.incidents == []
+    assert len(report.snapshots) == 1 and len(report.incidents) == 2
     assert (data / "scans" / "archive" / "nmap" / "periodica-servizi-1.xml").exists()
     assert not list((data / "scans" / "incoming").glob("*.xml"))
+    with Session(engine) as session:
+        incidents = session.exec(select(models.Incident).order_by(models.Incident.host)).all()
+        assert [(i.host, i.ports, i.stage, i.requested) for i in incidents] == [
+            ("172.30.99.10", [80], "nikto", True), ("172.30.99.11", [80], "nikto", True),
+        ]
+        assert incidents[0].title.startswith("Servizio già presente su 172.30.99.10: 80/http")
+    assert len(list((data / "jobs" / "nikto").glob("*.json"))) == 2
+    # La seconda, senza variazioni, non rifà nulla (RS-1.3).
+    later = (FIXTURES / "nmap-baseline.xml").read_text().replace('start="1796996798"', 'start="1796998598"')
+    drop_nmap(data, "", "periodica-servizi-2.xml", content=later)
+    assert watcher.run_once().incidents == [] and len(nikto_runs(engine)) == 2
+
+
+def test_long_nikto_queue_does_not_expire(engine, data, watcher):
+    """Con molte porte web gli ultimi job aspettano più del limite: scadono solo se lo scanner non conclude più nulla."""
+    drop_nmap(data, "nmap-baseline.xml", "periodica-servizi-1.xml")
+    watcher.run_once()
+
+    def update(**values):
+        with Session(engine) as session:
+            for run in session.exec(select(models.NiktoRun)):
+                run.created_at = utcnow() - timedelta(hours=2)
+            first = session.exec(select(models.NiktoRun).order_by(models.NiktoRun.id)).first()
+            for key, value in values.items():
+                setattr(first, key, value)
+            session.commit()
+
+    update(state="completato", finished_at=utcnow() - timedelta(minutes=5))
+    assert watcher.run_once().nikto_failed == []
+    update(finished_at=utcnow() - timedelta(hours=1))
+    assert len(watcher.run_once().nikto_failed) == 1
+    assert nikto_runs(engine)[1].error.startswith(NO_ANSWER)
+
+
+def test_lab_scenario_through_the_queue(engine, data, watcher):
+    # 1. Rete già nota.
+    known_network(engine)
 
     # 2. Si apre la porta web 8080: incident in attesa di Nikto e job scritto per lo scanner.
     drop_nmap(data, "nmap-changed.xml", "periodica-servizi-2.xml")
@@ -149,8 +186,7 @@ def test_lab_scenario_through_the_queue(engine, data, watcher):
 
 
 def test_new_non_web_service_goes_straight_to_cve(engine, data, watcher):
-    drop_nmap(data, "nmap-baseline.xml", "periodica-servizi-1.xml")
-    watcher.run_once()
+    known_network(engine)
     changed = (FIXTURES / "nmap-changed.xml").read_text()
     assert NON_WEB_8080 in changed
     drop_nmap(data, "", "periodica-servizi-2.xml", content=changed.replace(NON_WEB_8080, NON_WEB_8080.replace('name="http"', 'name="mysql"')))
@@ -190,8 +226,7 @@ def test_temporary_files_of_scanners_are_ignored(engine, data, watcher):
 
 
 def test_file_already_imported_is_not_imported_twice(engine, data, watcher):
-    drop_nmap(data, "nmap-baseline.xml", "periodica-servizi-1.xml")
-    watcher.run_once()
+    known_network(engine)
     # Il backend si era fermato prima di archiviare: lo stesso file ricompare in incoming.
     drop_nmap(data, "nmap-baseline.xml", "periodica-servizi-1.xml")
     assert not watcher.run_once()
@@ -202,8 +237,7 @@ def test_file_already_imported_is_not_imported_twice(engine, data, watcher):
 # ───────────── watcher: Nikto ─────────────
 
 def open_web_incident(engine, data, watcher) -> models.NiktoRun:
-    drop_nmap(data, "nmap-baseline.xml", "periodica-servizi-1.xml")
-    watcher.run_once()
+    known_network(engine)
     drop_nmap(data, "nmap-changed.xml", "periodica-servizi-2.xml")
     watcher.run_once()
     [run] = nikto_runs(engine)

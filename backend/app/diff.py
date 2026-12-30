@@ -59,7 +59,7 @@ def diff_scan(
     - `previous` contiene, per IP, l'ultima scansione conosciuta di quell'host (anche da
       snapshot diversi: così una scansione manuale di un solo host si confronta correttamente).
     - `baseline=True` per il primo snapshot in assoluto: non c'è nulla con cui confrontarlo,
-      quindi nessuna variazione e nessuna analisi approfondita.
+      quindi nessuna variazione (le porte aperte si analizzano tutte, vedi pipeline.py).
     - `coverage`: porte controllate dalla scansione (vedi diff_host).
     """
     if baseline:

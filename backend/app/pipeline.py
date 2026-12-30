@@ -1,15 +1,17 @@
 """Regole che decidono cosa fare dopo il confronto tra snapshot.
 
 Seguono i requisiti della relazione (la dashboard le mostra tramite GET /history):
+- prima scansione in assoluto: si analizzano tutte le porte aperte, perché non è detto che siano sicure;
 - RS-1.3: nessuna variazione → si aggiorna solo lo storico, niente Nikto né LLM;
 - RS-1.4: porta web aperta o modificata → scansione mirata con Nikto;
           porta non web → direttamente alla correlazione CVE;
 - variazioni che non aprono servizi (porte chiuse, host spento) → solo storico.
 """
 
+from collections.abc import Iterable
 from dataclasses import dataclass, field
 
-from .domain import PortInfo, SnapshotDiff
+from .domain import HostInfo, PortInfo, SnapshotDiff
 
 
 @dataclass(frozen=True)
@@ -41,21 +43,23 @@ class PipelinePlan:
         return bool(self.analysis)
 
 
-def plan_pipeline(diff: SnapshotDiff) -> PipelinePlan:
-    if diff.baseline:
-        return PipelinePlan(reason="Snapshot iniziale: nessun confronto possibile")
-    if not diff.has_changes:
+def plan_pipeline(diff: SnapshotDiff, hosts: Iterable[HostInfo] = ()) -> PipelinePlan:
+    """`hosts`: quelli della scansione, usati solo se è la prima (non c'è nulla con cui confrontarli)."""
+    if not diff.baseline and not diff.has_changes:
         return PipelinePlan(reason="Nessuna variazione: storico aggiornato")
 
     plan = PipelinePlan()
-    for host in diff.hosts:
-        for port in host.opened:
-            if port.is_web:
-                plan.nikto_jobs.append(NiktoJob(host=host.ip, port=port.port, ssl=port.uses_tls))
-            plan.analysis.append(AnalysisTarget(host=host.ip, port=port, via_nikto=port.is_web))
+    if diff.baseline:
+        opened = [(host.ip, port) for host in hosts for port in host.ports if port.state == "open"]
+    else:
+        opened = [(host.ip, port) for host in diff.hosts for port in host.opened]
+    for ip, port in opened:
+        if port.is_web:
+            plan.nikto_jobs.append(NiktoJob(host=ip, port=port.port, ssl=port.uses_tls))
+        plan.analysis.append(AnalysisTarget(host=ip, port=port, via_nikto=port.is_web))
 
     if not plan.analysis:
-        plan.reason = "Nessun nuovo servizio da analizzare (porte chiuse o host offline): storico aggiornato"
+        plan.reason = "Prima scansione: nessuna porta aperta" if diff.baseline else "Nessun nuovo servizio da analizzare (porte chiuse o host offline): storico aggiornato"
     else:
         web = len(plan.nikto_jobs)
         other = len(plan.analysis) - web
@@ -64,5 +68,5 @@ def plan_pipeline(diff: SnapshotDiff) -> PipelinePlan:
             parts.append(f"{web} servizi web → Nikto")
         if other:
             parts.append(f"{other} servizi non web → CVE diretto")
-        plan.reason = ", ".join(parts)
+        plan.reason = ("Prima scansione, analisi di tutte le porte: " if diff.baseline else "") + ", ".join(parts)
     return plan

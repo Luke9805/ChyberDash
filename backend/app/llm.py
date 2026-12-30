@@ -28,7 +28,8 @@ from sqlmodel import Session, col, select
 
 from . import models, reset
 from .cve import versions
-from .scoring import explain_score
+from .scoring import explain_score, weight
+from .severity import severity_from_cvss, severity_rank
 from .snapshots import known_state
 
 log = logging.getLogger("cyberdash.llm")
@@ -84,7 +85,8 @@ INSTRUCTIONS = """Compila il JSON in modo conciso:
 - riskDescription: 3-4 frasi brevi (massimo 80 parole). Cosa è cambiato, perché è un rischio, cosa potrebbe fare un attaccante.
 - mitigations: 2 o 3 azioni concrete, dalla più urgente. Per ognuna:
   level = urgenza (critica, alta, media o bassa); title = massimo 8 parole;
-  text = 1-2 frasi con i passi da fare. Se un servizio ha "aggiornare_almeno_a", indica quella versione.
+  text = 1-2 frasi con i passi da fare. Se un servizio ha "aggiornare_almeno_a", indica quella versione; se ha "aggiornamento", indica quel comando.
+  Prima di consigliare di chiudere una porta, scrivi di verificare se il servizio serve. Rispetta le "nota".
 
 Incident:
 """
@@ -131,6 +133,10 @@ def minimum_safe_version(matches: list[models.CveMatch]) -> str | None:
     return best
 
 
+APT_UPDATE = "sudo apt update && sudo apt full-upgrade"
+DNS_NOTE = "se questo dispositivo è il DNS della rete (es. Pi-hole), chiudere la porta blocca la navigazione"
+
+
 def build_package(session: Session, incident: models.Incident) -> dict:
     """Riassunto strutturato dell'incident: è tutto e solo ciò che l'LLM vede."""
     snapshot = session.get(models.Snapshot, incident.snapshot_id)
@@ -147,7 +153,7 @@ def build_package(session: Session, incident: models.Incident) -> dict:
             continue
         old = before.get((port.port, port.protocol))
         if incident.requested:
-            change = "nessuna: porta già aperta alla prima scansione, analisi chiesta dall'amministratore"
+            change = "nessuna: porta già aperta alla prima scansione"
         elif old is None:
             change = "nuova porta aperta"
         else:
@@ -158,15 +164,19 @@ def build_package(session: Session, incident: models.Incident) -> dict:
             "tls": port.tunnel == "ssl" or port.service == "https", "variazione": change,
         }
         same = [m for m in incident.cves if m.product == port.product and m.version == versions.clean(port.version)]
-        if safe := minimum_safe_version(same):
+        if port.port == 53:
+            service["nota"] = DNS_NOTE
+        if any(match.distro for match in same):
+            service["aggiornamento"] = APT_UPDATE  # la versione di NVD non esiste tra i pacchetti
+        elif safe := minimum_safe_version(same):
             service["aggiornare_almeno_a"] = safe
         services.append(service)
 
-    cves = sorted(incident.cves, key=lambda match: match.cvss, reverse=True)
+    cves = sorted(incident.cves, key=lambda match: (weight(match), match.cvss), reverse=True)
     return {
         "host": incident.host,
         "hostname": host_scan.hostname if host_scan else None,
-        "contesto": "host già presente nelle scansioni precedenti" if previous or incident.requested else "host mai visto prima nella rete",
+        "contesto": "host già presente nella rete" if previous or incident.requested else "host mai visto prima nella rete",
         "servizi": services,
         "nikto": {
             "eseguito": incident.nikto_run,
@@ -175,8 +185,9 @@ def build_package(session: Session, incident: models.Incident) -> dict:
         },
         "cve": [
             {
-                "id": m.cve_id, "cvss": m.cvss, "gravita": m.severity, "prodotto": m.product, "versione": m.version,
+                "id": m.cve_id, "cvss": m.cvss, "gravita": severity_from_cvss(weight(m)), "prodotto": m.product, "versione": m.version,
                 "corretta_dalla_versione": m.fixed_version, "descrizione": m.summary[:SUMMARY_CHARS],
+                **({"nota": "minore secondo Debian"} if m.minor else {}),
             }
             for m in cves[:MAX_CVES_IN_PROMPT]
         ],
@@ -250,15 +261,18 @@ def fallback_report(incident: models.Incident, reason: str) -> tuple[str, list[d
     by_product: dict[tuple[str, str], list[models.CveMatch]] = {}
     for match in incident.cves:
         by_product.setdefault((match.product, match.version), []).append(match)
-    for (product, version), matches in sorted(by_product.items(), key=lambda item: -max(m.cvss for m in item[1])):
-        worst = max(matches, key=lambda match: match.cvss)
+    for (product, version), matches in sorted(by_product.items(), key=lambda item: -max(weight(m) for m in item[1])):
+        worst = max(matches, key=lambda match: (weight(match), match.cvss))
         safe = minimum_safe_version(matches)
         target = f"alla versione {safe} o successiva" if safe else "alla versione corretta indicata dal fornitore"
+        how = f"Aggiornarlo {target}"
+        if worst.distro:
+            how = f"Installare gli aggiornamenti del sistema ({APT_UPDATE})"
         mitigations.append({
-            "level": worst.severity,
+            "level": severity_from_cvss(weight(worst)),
             "title": f"Aggiornare {product} {version}",
             "text": f"{product} {version} è colpito da {len(matches)} CVE note (la più grave è {worst.cve_id}, CVSS {worst.cvss}). "
-                    f"Aggiornarlo {target} e ripetere la scansione.",
+                    f"{how} e ripetere la scansione.",
         })
     if incident.nikto:
         mitigations.append({
@@ -389,7 +403,10 @@ class LlmWorker:
                     model=result.model,
                     duration_s=result.duration_s,
                     risk_description=result.answer.risk_description,
-                    mitigations=[m.model_dump() for m in result.answer.mitigations],
+                    # Un'azione non può essere più urgente dell'incident: il modello a volte la segna "critica" comunque.
+                    mitigations=[
+                        {**m.model_dump(), "level": min(m.level, incident.severity, key=severity_rank)} for m in result.answer.mitigations
+                    ],
                 )
             else:
                 description, mitigations = fallback_report(incident, error or "errore sconosciuto")

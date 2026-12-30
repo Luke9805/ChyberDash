@@ -61,6 +61,9 @@ def kind_and_profile(filename: str) -> tuple[str, str]:
     return (match.group(1), match.group(2)) if match else ("manuale", "servizi")
 
 
+NO_ANSWER = "nessuna risposta da scanner-nikto"
+
+
 def incident_title(host: str, targets: list[AnalysisTarget], *, requested: bool = False) -> str:
     """Titolo provvisorio; l'analisi delle fasi successive può riscriverlo."""
     if len(targets) == 1:
@@ -188,8 +191,8 @@ class QueueWatcher:
                 self._move(path, "archive", "nmap")
                 return
             snapshot, diff = save_scan(session, scan, kind=kind, profile=profile, source_file=path.name, commit=False)
-            plan = plan_pipeline(diff)
-            incidents, runs = self._open_incidents(session, snapshot, plan)
+            plan = plan_pipeline(diff, scan.hosts)
+            incidents, runs = self._open_incidents(session, snapshot, plan, already_open=diff.baseline)
             session.commit()
             report.snapshots.append(snapshot.id)
             report.incidents += [incident.id for incident in incidents]
@@ -206,8 +209,8 @@ class QueueWatcher:
         self._move(path, "archive", "nmap")
 
     @staticmethod
-    def _open_incidents(session: Session, snapshot: models.Snapshot, plan: PipelinePlan):
-        """Un incident per host con servizi nuovi o modificati, più un job Nikto per ogni servizio web."""
+    def _open_incidents(session: Session, snapshot: models.Snapshot, plan: PipelinePlan, *, already_open: bool = False):
+        """Un incident per host con servizi nuovi o modificati (alla prima scansione: tutti quelli aperti), più un job Nikto per ogni servizio web."""
         by_host: dict[str, list[AnalysisTarget]] = defaultdict(list)
         for target in plan.analysis:
             by_host[target.host].append(target)
@@ -223,7 +226,8 @@ class QueueWatcher:
                 created_at=snapshot.taken_at,
                 host=host,
                 ports=sorted({target.port.port for target in targets}),
-                title=incident_title(host, targets),
+                title=incident_title(host, targets, requested=already_open),
+                requested=already_open,
                 severity="bassa",  # provvisoria: la calcolano le fasi CVE/LLM
                 score=0,
                 stage="nikto" if jobs else "cve",
@@ -288,14 +292,20 @@ class QueueWatcher:
             session.commit()
 
     def _expire_nikto(self, report: TickReport) -> None:
+        """Job senza risposta. Finché scanner-nikto ne conclude altri, quelli in coda aspettano solo il loro turno."""
         cutoff = utcnow() - timedelta(seconds=self.nikto_timeout_s)
         with Session(self.engine) as session:
+            finished = session.exec(
+                select(models.NiktoRun.error).where(models.NiktoRun.state != "in coda", col(models.NiktoRun.finished_at) >= cutoff)
+            ).all()
+            if any(not (error or "").startswith(NO_ANSWER) for error in finished):
+                return
             runs = session.exec(
                 select(models.NiktoRun).where(models.NiktoRun.state == "in coda", models.NiktoRun.created_at < cutoff)
             ).all()
             for run in runs:
                 minutes = round(self.nikto_timeout_s / 60)
-                run.state, run.error, run.finished_at = "fallito", f"nessuna risposta da scanner-nikto entro {minutes} min", utcnow()
+                run.state, run.error, run.finished_at = "fallito", f"{NO_ANSWER} entro {minutes} min", utcnow()
                 report.nikto_failed.append(run.name)
             session.commit()
 

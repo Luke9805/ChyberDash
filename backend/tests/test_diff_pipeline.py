@@ -81,9 +81,12 @@ def test_no_changes_skips_deep_analysis():
     assert "Nessuna variazione" in plan.reason
 
 
-def test_baseline_skips_deep_analysis():
-    plan = plan_pipeline(diff_scan([host(HTTP)], {}, baseline=True))
-    assert not plan.needs_analysis and "iniziale" in plan.reason
+def test_first_scan_analyses_every_open_port():
+    hosts = [host(SSH, HTTP), host(ip="10.0.0.6")]
+    plan = plan_pipeline(diff_scan(hosts, {}, baseline=True), hosts)
+    assert [(target.host, target.port.port, target.via_nikto) for target in plan.analysis] == [("10.0.0.5", 22, False), ("10.0.0.5", 80, True)]
+    assert [job.port for job in plan.nikto_jobs] == [80] and "Prima scansione" in plan.reason
+    assert not plan_pipeline(diff_scan(hosts[1:], {}, baseline=True), hosts[1:]).needs_analysis
 
 
 def test_new_web_port_goes_to_nikto_then_cve():

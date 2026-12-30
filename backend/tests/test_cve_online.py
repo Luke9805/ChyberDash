@@ -55,15 +55,16 @@ def wait(condition):
 
 
 def test_which_feeds_are_needed(empty):
-    assert online.feeds_to_update(online.stored_feeds(empty)) == [*YEARS, "modified"]
-    store(empty, [*YEARS[1:], "modified"], age=timedelta(days=6))
+    assert online.feeds_to_update(online.stored_feeds(empty)) == [*YEARS, "modified", "debian"]
+    store(empty, [*YEARS[1:], "modified", "debian"], age=timedelta(days=6))
     stored = online.stored_feeds(empty)
-    assert online.feeds_to_update(stored) == ["2002", "modified"]
+    assert online.feeds_to_update(stored) == ["2002", "modified", "debian"]
+    assert online.feeds_to_update(stored, NOW - timedelta(days=5, hours=12)) == ["2002", "modified"]  # Debian: una volta al giorno
     assert online.feeds_to_update(stored, NOW + timedelta(days=3)) == [*online.feeds_to_update({}, NOW + timedelta(days=3))]
 
 
 def test_check(client, empty):  # noqa: F811
-    store(empty, [*YEARS, "modified"])
+    store(empty, [*YEARS, "modified", "debian"])
     published = {"sha256": "a", "gzSize": "100"}
     app.dependency_overrides[deps.get_cve_check] = lambda: lambda engine: online.check(engine, fetch=lambda name: published)
     assert client.post("/cve/check").json() == {"available": False, "sizeBytes": 0}
@@ -97,11 +98,11 @@ def test_update_with_progress(client, empty, updates, tmp_path):  # noqa: F811
     assert client.post("/cve/update").status_code == 202
     wait(lambda: client.get("/cve").json()["done"] == 2)
     status = client.get("/cve").json()
-    assert (status["status"], status["currentFeed"], status["total"]) == ("in corso", "2004", len(YEARS) + 1)
+    assert (status["status"], status["currentFeed"], status["total"]) == ("in corso", "2004", len(YEARS) + 2)
     assert client.post("/cve/update").status_code == 409
     gate.touch()
     wait(lambda: not manager.current().active)
-    assert manager.current().done == len(YEARS) + 1 and client.get("/cve").json()["error"] is None
+    assert manager.current().done == len(YEARS) + 2 and client.get("/cve").json()["error"] is None
     store(empty, YEARS[:-1])
     assert client.get("/cve").json()["complete"]  # l'annata in corso può mancare
 

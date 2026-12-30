@@ -113,6 +113,8 @@ class CveMatchOut(ApiModel):
     version: str
     summary: str
     fixed_version: Optional[str] = None
+    distro: Optional[str] = None
+    minor: bool = False  # minore secondo Debian: nel punteggio pesa meno del CVSS
 
 
 class Mitigation(ApiModel):
@@ -145,6 +147,7 @@ class IncidentOut(ApiModel):
     nikto: list[NiktoFindingOut]
     raw_nikto: Optional[str] = None
     cves: list[CveMatchOut]
+    cves_excluded: list[str] = []  # già corrette o non rilevanti nel pacchetto Debian installato
     cve_checked: Optional[bool] = None  # False: database CVE vuoto al momento dell'analisi
     llm: Optional[LlmReportOut] = None  # None finché Ollama non ha risposto
     notified: bool
@@ -207,7 +210,7 @@ class PortCheckOut(ApiModel):
     """Cosa si sa davvero di una porta aperta: "nessun incident" non vuol dire "sicura"."""
 
     port: int
-    # non analizzata: presente dalla prima scansione, mai passata dalla pipeline.
+    # non analizzata: mai passata dalla pipeline (prima scansione fatta con una versione precedente).
     # non verificata: Nikto interrotto o fallito, oppure database CVE vuoto.
     status: Literal["verificata", "in analisi", "non verificata", "non analizzata"]
     nikto: bool  # Nikto ha controllato questa porta

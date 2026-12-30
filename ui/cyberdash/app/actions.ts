@@ -242,7 +242,19 @@ export async function retryNikto(id: string): Promise<RetryResult> {
   }
 }
 
-/** Analizza le porte già aperte alla prima scansione, che la pipeline non controlla da sola. */
+/** Rifà CVE, punteggio e report con i dati attuali. Nikto non viene ripetuto. */
+export async function reanalyzeIncident(id: string): Promise<RetryResult> {
+  try {
+    const response = await call(`/incidents/${encodeURIComponent(id)}/reanalyze`, { method: 'POST' })
+    if (!response.ok) return { ok: false, error: await errorDetail(response, `Rivalutazione non avviata (errore ${response.status}).`) }
+    refresh()
+    return { ok: true }
+  } catch (error) {
+    return { ok: false, error: unavailable(error) }
+  }
+}
+
+/** Analizza le porte mai passate dalla pipeline. */
 export async function analyzeHost(ip: string): Promise<RetryResult> {
   try {
     const response = await call(`/hosts/${encodeURIComponent(ip)}/analyze`, { method: 'POST' })

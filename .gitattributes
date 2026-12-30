@@ -1,0 +1,2 @@
+# Con i fine riga di Windows gli script non partono.
+*.sh text eol=lf

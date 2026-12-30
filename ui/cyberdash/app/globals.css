@@ -348,6 +348,10 @@ button.popover-row { width: 100%; text-align: left; background: transparent; bor
 .toolbar select:focus, .field input:focus, .field select:focus, .field textarea:focus { border-color: #345a47; }
 .retention-note { display: flex; align-items: center; gap: 8px; margin-top: 18px; padding: 12px 14px; color: #68736e; border: 1px dashed #303a35; border-radius: 8px; font-size: 11px; }
 .retention-note svg { flex-shrink: 0; }
+.excluded-cves { margin: 0 0 14px; color: #8b9590; font-size: 11px; }
+.excluded-cves summary { cursor: pointer; }
+.excluded-cves p { margin: 8px 0 0; line-height: 1.6; }
+.minor-note { display: block; margin-top: 5px; color: #8b9590; font-size: 10px; }
 .nikto-notice { display: flex; flex-wrap: wrap; align-items: center; gap: 12px; margin: 16px 18px 0; padding: 13px 15px; color: #e0b76e; border: 1px solid #5c4a22; background: #1d1810; border-radius: 9px; }
 .nikto-notice > svg { flex-shrink: 0; }
 .nikto-notice > div { flex: 1 1 190px; }

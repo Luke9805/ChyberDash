@@ -44,7 +44,8 @@ def update_host(ip: str, body: HostRoleIn, session: SessionDep):
 
 @router.post("/hosts/{ip}/analyze", status_code=202, response_model=IncidentAnalysisOut, response_model_by_alias=True, tags=["host"])
 def analyze_host(ip: str, session: SessionDep, data_dir: DataDirDep):
-    """Analizza le porte mai passate da Nikto, CVE e LLM perché già aperte alla prima scansione (la baseline)."""
+    """Analizza le porte mai passate da Nikto, CVE e LLM per esempio perché la prima scansione è stata fatta
+    con una versione che la usava solo come riferimento."""
     with reset.lock:
         scan = latest_scans_before(session, [ip], utcnow() + timedelta(days=1)).get(ip)
         if scan is None:

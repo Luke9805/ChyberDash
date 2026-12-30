@@ -19,6 +19,7 @@ from sqlalchemy import select
 from sqlalchemy.engine import Engine
 
 from ..jobqueue import DATA_DIR
+from . import debian
 from .db import feed, init_cve_db
 from .update import FIRST_YEAR, feed_meta, feed_path
 
@@ -42,11 +43,14 @@ def missing_years(stored: dict, now: datetime) -> list[str]:
 
 
 def feeds_to_update(stored: dict, now: datetime | None = None) -> list[str]:
-    """Di solito solo "modified", più le annate mancanti. Dopo più di una settimana servono tutte."""
+    """Di solito solo "modified", più le annate mancanti e, una volta al giorno, i dati Debian.
+    Dopo più di una settimana servono tutte le annate."""
     now = now or datetime.now(timezone.utc)
     recent = "modified" in stored and now - stored["modified"][1] <= MODIFIED_COVERS
     years = missing_years(stored, now) if recent else [str(year) for year in range(FIRST_YEAR, now.year + 1)]
-    return [*years, "modified"]  # sempre per ultimo: contiene le correzioni più recenti
+    fresh = debian.FEED in stored and now - stored[debian.FEED][1] < debian.REFRESH
+    # "modified" dopo le annate: contiene le correzioni più recenti.
+    return [*years, "modified", *([] if fresh else [debian.FEED])]
 
 
 @dataclass(frozen=True)

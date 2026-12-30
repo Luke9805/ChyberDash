@@ -18,7 +18,7 @@ import httpx
 from sqlmodel import Session, col, select
 
 from . import llm, models
-from .scoring import explain_score
+from .scoring import explain_score, weight
 
 log = logging.getLogger("cyberdash.chat")
 
@@ -95,9 +95,14 @@ def incident_context(incident: models.Incident) -> str:
     lines.append(f"Nikto: {incident.nikto_status}, {len(incident.nikto)} rilievi")
     lines += [f"- porta {item.port} {_cut(item.path, 60)}: {_cut(item.description, 150)}" for item in incident.nikto[:8]]
     lines.append("CVE: non controllate" if incident.cve_checked is False else f"CVE: {len(incident.cves)}")
-    for item in sorted(incident.cves, key=lambda match: -match.cvss)[:6]:
+    for item in sorted(incident.cves, key=lambda match: (-weight(match), -match.cvss))[:6]:
         fixed = f", corretta dalla {item.fixed_version}" if item.fixed_version else ""
-        lines.append(f"- {item.cve_id}, CVSS {item.cvss}, {item.product} {item.version}{fixed}: {_cut(item.summary, 160)}")
+        minor = ", minore secondo Debian" if item.minor else ""
+        lines.append(f"- {item.cve_id}, CVSS {item.cvss}{minor}, {item.product} {item.version}{fixed}: {_cut(item.summary, 160)}")
+    if any(item.distro for item in incident.cves):
+        lines.append(f"Il software con CVE è un pacchetto della distribuzione: si aggiorna con {llm.APT_UPDATE}")
+    if 53 in incident.ports:
+        lines.append(f"Porta 53: {llm.DNS_NOTE}")
     if incident.llm is not None:
         lines.append(f"Report: {_cut(incident.llm.risk_description, 500)}")
         lines += [f"- consiglio ({item['level']}): {item['title']}. {_cut(item['text'], 180)}" for item in incident.llm.mitigations]

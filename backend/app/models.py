@@ -108,12 +108,14 @@ class Incident(SQLModel, table=True):
     # False: database CVE vuoto, quindi "0 CVE" non significa "nessuna vulnerabilità". None: non ancora
     # controllato, oppure incident precedente a questo campo.
     cve_checked: Optional[bool] = None
+    # CVE che NVD associa alla versione, ma già corrette o non rilevanti nel pacchetto Debian installato.
+    cves_excluded: list[str] = Field(default_factory=list, sa_column=Column(JSON, nullable=False, server_default="[]"))
     notified: bool = False
     # Notifica email (RS-3.3): quando è partita, ultimo errore e tentativi falliti (vedi app/notify.py).
     notified_at: Optional[datetime] = None
     notify_error: Optional[str] = None
     notify_attempts: int = Field(default=0, sa_column_kwargs={"server_default": "0"})
-    # Analisi chiesta dall'amministratore su porte già aperte alla prima scansione: non sono servizi nuovi.
+    # Porte già aperte alla prima scansione (analizzate allora o, più tardi, su richiesta): non sono servizi nuovi.
     requested: bool = Field(default=False, sa_column_kwargs={"server_default": "0"})
     # A che punto è l'analisi: nikto (attende lo scanner) → cve → llm → completo.
     # Serve al backend per riprendere il lavoro dopo un riavvio; la dashboard mostra solo gli incident completi.
@@ -183,7 +185,9 @@ class CveMatch(SQLModel, table=True):
     product: str
     version: str
     summary: str
-    fixed_version: Optional[str] = None  # prima versione corretta secondo NVD, se nota
+    fixed_version: Optional[str] = None  # prima versione corretta secondo NVD, se nota; None per i pacchetti
+    distro: Optional[str] = None  # Debian | Raspbian | Ubuntu: il servizio è un pacchetto della distribuzione
+    minor: bool = Field(default=False, sa_column_kwargs={"server_default": "0"})  # "Minor issue" per Debian: pesa meno
 
     incident: Optional[Incident] = Relationship(back_populates="cves")
 

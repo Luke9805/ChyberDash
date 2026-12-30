@@ -2,7 +2,7 @@
 
 import Link from 'next/link'
 import { useState, useTransition } from 'react'
-import { updateIncidentStatus } from '@/app/actions'
+import { reanalyzeIncident, updateIncidentStatus } from '@/app/actions'
 import { formatDateTime, hostLabel } from '@/lib/format'
 import { exceedsThreshold, SEVERITY_LABEL, SEVERITY_ORDER, severityRank } from '@/lib/severity'
 import { useUrlSelection } from '@/lib/use-url-selection'
@@ -60,7 +60,7 @@ function reportText(incident: Incident): string {
     '',
     ...missingChecks(incident),
     'CVE:',
-    ...(incident.cves.length ? incident.cves.map((cve) => `- ${cve.cveId} (CVSS ${cve.cvss}) ${cve.product} ${cve.version}: ${cve.summary}`) : [incident.cveChecked === false ? '- non controllate' : '- nessuna']),
+    ...(incident.cves.length ? incident.cves.map((cve) => `- ${cve.cveId} (CVSS ${cve.cvss}${cve.minor ? ', minore per Debian' : ''}) ${cve.product} ${cve.version}: ${cve.summary}`) : [incident.cveChecked === false ? '- non controllate' : '- nessuna']),
     '',
     'Azioni consigliate:',
     ...incident.llm.mitigations.map((item, index) => `${index + 1}. [${SEVERITY_LABEL[item.level]}] ${item.title}: ${item.text}`),
@@ -74,9 +74,10 @@ export function IncidentBrowser({ incidents, context, threshold }: Props) {
   const [showResolved, setShowResolved] = useState(true)
   const [copied, setCopied] = useState(false)
   const [statusError, setStatusError] = useState<string | null>(null)
-  /** Incident tornato in analisi dopo "Ripeti scansione Nikto": sparisce dall'elenco finché il report non è pronto. */
+  /** Incident tornato in analisi dopo "Ripeti scansione Nikto" o "Rivaluta": sparisce dall'elenco finché il report non è pronto. */
   const [retrying, setRetrying] = useState<{ id: string; count: number }>({ id: '', count: 0 })
   const [saving, startSaving] = useTransition()
+  const [reanalyzing, startReanalyzing] = useTransition()
 
   const withStatus = incidents.map((incident) => ({ ...incident, status: statusOverride[incident.id] ?? incident.status }))
   const sorted = [...withStatus].sort((a, b) => Number(a.status === 'risolto') - Number(b.status === 'risolto') || severityRank(b.severity) - severityRank(a.severity))
@@ -100,6 +101,20 @@ export function IncidentBrowser({ incidents, context, threshold }: Props) {
         delete next[id]
         return next
       })
+    })
+  }
+
+  function onRestarted(id: string) {
+    select(id) // l'URL lo ricorda: a fine analisi si riapre da solo
+    setRetrying((current) => ({ id, count: current.count + 1 }))
+  }
+
+  function reanalyze(id: string) {
+    setStatusError(null)
+    startReanalyzing(async () => {
+      const result = await reanalyzeIncident(id)
+      if (result.ok) onRestarted(id)
+      else setStatusError(result.error)
     })
   }
 
@@ -146,7 +161,7 @@ export function IncidentBrowser({ incidents, context, threshold }: Props) {
       <div className="content">
         <ActiveScans refreshKey={String(retrying.count)} />
         {!incident ? (
-          <div className="compare-empty">{waitingReport ? `Nikto è ripartito su ${selectedId}: il report aggiornato compare qui a fine analisi.` : 'Nessun incident registrato.'}</div>
+          <div className="compare-empty">{waitingReport ? `${selectedId} è di nuovo in analisi: il report aggiornato compare qui a fine analisi.` : 'Nessun incident registrato.'}</div>
         ) : (
           <>
             <div className="intro">
@@ -171,6 +186,9 @@ export function IncidentBrowser({ incidents, context, threshold }: Props) {
                 </div>
                 <div className="result-actions">
                   <button onClick={copyReport}><Icon name="copy" size={16} /> {copied ? 'Copiato' : 'Copia report'}</button>
+                  <button onClick={() => reanalyze(incident.id)} disabled={reanalyzing} title="Ricalcola CVE, punteggio e report con i dati attuali. Nikto non viene ripetuto.">
+                    {reanalyzing ? <span className="spinner" /> : <Icon name="radar" size={16} />} Rivaluta
+                  </button>
                   <Link href={`/chiedi?su=${incident.id}`}><Icon name="sparkle" size={16} /> Chiedi al modello</Link>
                   <Link href={`/scansioni?host=${incident.host}`}><Icon name="server" size={16} /> Host</Link>
                   <select
@@ -188,10 +206,7 @@ export function IncidentBrowser({ incidents, context, threshold }: Props) {
               <NiktoNotice
                 key={incident.id}
                 incident={incident}
-                onStarted={(id) => {
-                  select(id) // l'URL lo ricorda: a fine analisi si riapre da solo
-                  setRetrying((current) => ({ id, count: current.count + 1 }))
-                }}
+                onStarted={onRestarted}
               />
               {statusError && <p className="command-hint error" role="alert" style={{ margin: '10px 18px 0' }}>{statusError}</p>}
               <div className="detail-section">
@@ -219,15 +234,24 @@ export function IncidentBrowser({ incidents, context, threshold }: Props) {
                 {missingChecks(incident).length > 0 && (
                   <p className="retention-note" style={{ margin: '0 0 14px' }}><Icon name="alert" size={16} /><span>{missingChecks(incident).join(' ')}</span></p>
                 )}
+                {incident.cvesExcluded.length > 0 && (
+                  <details className="excluded-cves">
+                    <summary>{incident.cvesExcluded.length === 1 ? '1 CVE esclusa' : `${incident.cvesExcluded.length} CVE escluse`}: già corrette o non rilevanti nel pacchetto Debian installato</summary>
+                    <p>{incident.cvesExcluded.join(', ')}</p>
+                  </details>
+                )}
                 <div className="ports-table">
                   <div className="port-row cve-row table-head"><span>CVE</span><span>CVSS</span><span>DESCRIZIONE</span><span>GRAVITÀ</span></div>
-                  {incident.cves.length === 0 && <div className="port-row empty">{incident.cveChecked === false ? 'CVE non controllate: scarica il database in Impostazioni → Vulnerabilità note.' : 'Nessuna CVE nota per le versioni rilevate: la valutazione si basa sulla configurazione del servizio.'}</div>}
+                  {incident.cves.length === 0 && <div className="port-row empty">{incident.cveChecked === false ? 'CVE non controllate: scarica il database in Impostazioni → Vulnerabilità note.' : 'Nessuna CVE aperta per le versioni rilevate: la valutazione si basa sulla configurazione del servizio.'}</div>}
                   {incident.cves.map((cve) => (
                     <div className="port-row cve-row" key={cve.cveId}>
                       <span><strong>{cve.cveId}</strong></span>
                       <span><strong className={`text-${cve.severity}`}>{cve.cvss.toFixed(1)}</strong></span>
-                      <span>{cve.summary}<br /><small>{cve.product} {cve.version}</small></span>
-                      <span><SeverityPill level={cve.severity} /></span>
+                      <span>{cve.summary}<br /><small>{cve.product} {cve.version}{cve.distro && ` · pacchetto ${cve.distro}`}</small></span>
+                      <span>
+                        <SeverityPill level={cve.severity} />
+                        {cve.minor && <small className="minor-note" title="Per Debian è un problema minore: nel punteggio conta al massimo 5.">Minore per Debian</small>}
+                      </span>
                     </div>
                   ))}
                 </div>
