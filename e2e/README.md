@@ -5,7 +5,8 @@ Usa solo la libreria standard di Python (3.10 o successivo), quindi funziona su 
 senza installare nulla.
 
 ## Cosa fa
-1. **Baseline:** scansione manuale della sottorete del laboratorio (`SCAN_SUBNET`).
+1. **Baseline:** scansione manuale della sottorete del laboratorio (`SCAN_SUBNET`). Se il database è vuoto è la prima scansione:
+   analizza tutte le porte aperte, e lo script aspetta la fine di quelle analisi.
 2. **Servizi nuovi:** accende `lab-web-vecchio` (nginx 1.19.10, web) e `lab-db` (PostgreSQL 12, non web), profilo
    `e2e` del compose.
 3. **Seconda scansione:** si aspetta un incident per host. Nikto deve partire solo per nginx, devono comparire le CVE

@@ -2,7 +2,7 @@
 #   default  rete di scansione (SCAN_SUBNET, default 172.30.77.0/24): scanner e bersaglio di laboratorio. Gli scanner raggiungono la rete
 #            da monitorare tramite il NAT di Docker; con il backend comunicano solo via file in ./data.
 #   interna  senza accesso a Internet (internal: true): backend, ollama, dashboard.
-#   uscita   traffico in uscita del backend: feed CVE di NVD, server SMTP delle notifiche; ollama-download: modelli.
+#   uscita   traffico in uscita del backend: dati sulle CVE di NVD e Debian, server SMTP delle notifiche; ollama-download: modelli.
 #   web      pubblica la dashboard su 127.0.0.1 (una rete internal non può pubblicare porte).
 # Unica porta pubblicata: la dashboard su 127.0.0.1:3000. Per i test delle API: docker-compose.debug.yml.
 

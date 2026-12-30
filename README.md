@@ -49,6 +49,9 @@ Senza una scheda grafica NVIDIA configurata, la valutazione di un incident può 
 ### 4. Scarica il database delle vulnerabilità
 In **Impostazioni → Vulnerabilità note** premi **Scarica il database**. Dura alcuni minuti, con l'avanzamento sulla pagina. Senza questo passaggio CyberDash funziona, ma **non controlla le vulnerabilità note (CVE)**.
 
+Aspetta la fine dei due download prima di autorizzare la rete: la prima scansione parte subito e analizza tutto. Se il database arriva
+dopo, apri gli incident già creati e premi **Rivaluta**.
+
 ### 5. Autorizza la tua rete
 All'inizio CyberDash non scansiona nulla: devi indicare tu le reti permesse.
 
@@ -90,7 +93,7 @@ intera la prima analisi può durare ore, ma i risultati arrivano in **Incident**
 |---|---|
 | Aprire la dashboard | <http://127.0.0.1:3000> |
 | Fermare CyberDash | `docker compose stop` |
-| Riavviarlo | `./run.sh` |
+| Riavviarlo | `./run.sh` ([altri modi](#avvio-arresto-e-riavvio)) |
 | Aggiornarlo | `git pull`, poi `./run.sh`. Dati e impostazioni restano |
 | Aggiornare le CVE (almeno una volta a settimana) | **Impostazioni → Vulnerabilità note → Controlla aggiornamenti** |
 | Ricalcolare un incident con i dati aggiornati | **Incident → Rivaluta**: rifà CVE, punteggio e report, senza ripetere Nikto |
@@ -102,6 +105,21 @@ intera la prima analisi può durare ore, ma i risultati arrivano in **Incident**
 | Ricevere le email | [Notifiche email](#notifiche-email) |
 | Cancellare tutto e ricominciare | **Impostazioni → Ripristina CyberDash** ([dettagli](#ripartire-da-zero)) |
 
+### Avvio, arresto e riavvio
+`./run.sh` va bene in ogni caso: prima installazione, dopo `docker compose stop`, dopo `git pull` o una modifica al `.env`.
+I dati in `data/` e i modelli non vengono toccati.
+
+| Situazione | Cosa succede o cosa fare |
+|---|---|
+| Fermato con `docker compose stop`, senza altre modifiche | `./run.sh`, oppure `docker compose start` (più rapido, ma non applica modifiche al codice o al `.env`) |
+| Riavvio del PC | I servizi ripartono da soli insieme a Docker, se non li avevi fermati tu. `lab-nginx` (bersaglio di prova) resta fermo: serve solo per il laboratorio |
+| PC in standby | Al risveglio le scansioni riprendono dopo 15 s, il tempo di ricollegarsi alla rete. Una scansione interrotta a metà dallo standby può dare risultati sbagliati: va ripetuta |
+| Aggiornamento senza Internet o non riuscito | `run.sh` avvisa e avvia la versione già presente |
+| Docker assente, spento o senza permessi; porta occupata; reti in conflitto | `run.sh` si ferma e dice cosa fare |
+| Scanner sulla rete del PC (solo Linux) | `./run.sh --rete-host`, una volta sola: la scelta resta per i lanci successivi. Per annullarla, `./run.sh --rete-docker` |
+
+Con `--rete-host` usa sempre `run.sh`: un semplice `docker compose up -d` riporta gli scanner sulla rete di Docker.
+
 ### Significato dei risultati
 | Etichetta della porta | Significato |
 |---|---|
@@ -109,12 +127,22 @@ intera la prima analisi può durare ore, ma i risultati arrivano in **Incident**
 | **In analisi** | Nikto, CVE o LLM sono ancora al lavoro |
 | **Non verificata** | Un controllo è mancato (Nikto interrotto o fallito, database CVE vuoto): l'avviso spiega quale |
 
+| Nell'incident | Significato |
+|---|---|
+| **Minore per Debian** | La CVE è aperta, ma Debian la considera un problema minore: resta visibile con il suo CVSS e pesa poco nel punteggio |
+| **CVE escluse** | Già corrette nel pacchetto installato o non rilevanti per Debian ([dettagli](#database-cve-offline)) |
+| **Servizi già presenti** | Porte già aperte alla prima scansione; **Nuovi servizi** indica invece quelle comparse dopo |
+
+Il punteggio dice quanto sono gravi i problemi noti dei servizi esposti, non che il dispositivo sia stato attaccato. Anche con una gravità
+bassa o media conviene chiedersi se ogni porta aperta serve davvero. Prima di chiudere una porta verifica a cosa serve: per esempio la 53 di un
+Pi-hole è il DNS, e chiuderla può bloccare la navigazione.
+
 ## Configurazione
 Il file `.env` è **facoltativo**: senza, valgono i default della tabella e l'amministratore si crea dal browser.
 Serve solo per cambiare porte, sottorete o modello iniziale, o per l'invio delle email. Per usarlo:
 ```bash
 cp .env.example .env      # poi modificare i valori che servono
-docker compose up -d      # applica le modifiche
+./run.sh                  # applica le modifiche
 ```
 `.env` non va su git. Le variabili:
 
@@ -157,7 +185,8 @@ stesso blocco di 15 minuti del login. **L'operazione non si può annullare.**
 | XML, job e log degli scanner in `data/` | Chiave dei token (`data/auth/secret.key`) |
 
 Le scansioni in corso vengono bloccate prima della cancellazione (attesa massima 10 s). Poi si torna a `/setup` per
-creare il nuovo amministratore; se nel `.env` c'è `ADMIN_PASSWORD`, lo ricrea subito il backend e si torna al login.
+creare il nuovo amministratore. La prima scansione dopo il ripristino analizza di nuovo tutte le porte aperte, come in una prima
+installazione. Se nel `.env` c'è `ADMIN_PASSWORD`, lo ricrea subito il backend e si torna al login.
 
 Dalle API: `POST /system/reset` con `{"password": "..."}` risponde 204, 403 se non si è amministratori,
 422 se la password è errata, 429 se bloccato.
@@ -210,7 +239,10 @@ Nessuno dei due tocca `data/`: per cancellare utenti e storico vedi [Ripartire d
 | Sintomo | Causa / soluzione |
 |---|---|
 | Un host risulta "Non analizzata" su tutte le porte | La prima scansione è di una versione che la usava solo come riferimento. In Scansioni scegliere l'host e premere **Analizza le porte** ([passo 6](#6-controlla-la-prima-scansione)) |
-| Un host acceso risulta offline | La rete non rispondeva durante la scansione. Ripeterla da Scansioni. Al risveglio del PC dallo standby lo scanner aspetta 15 s, perché il Wi-Fi si ricolleghi |
+| Un host acceso risulta offline | La rete non rispondeva durante la scansione, per esempio perché il PC si stava risvegliando dallo standby. Ripeterla da Scansioni, oppure attendere la prossima periodica. Le sue porte non risultano chiuse |
+| Un dispositivo semplice e aggiornato (es. Raspberry Pi) ha una gravità alta | Con OpenSSH su Debian o Raspberry Pi OS: aggiornare i dati in Impostazioni → Vulnerabilità note, poi premere **Rivaluta** nell'incident. Con altri servizi o Ubuntu possono essere falsi positivi ([limiti](#database-cve-offline)) |
+| Ho aggiornato le CVE ma l'incident non cambia | Normale: aprirlo e premere **Rivaluta**. Se è già in analisi, aspettare che finisca |
+| La prima analisi dura molto | Normale con molti dispositivi: si valutano uno alla volta. L'avanzamento è in **Incident in analisi** |
 | Modifico un Dockerfile e non cambia nulla | Ricostruire: `docker compose build <servizio>` |
 | Nmap: `could not locate nse_main.lua` | Manca il pacchetto `nmap-scripts` nel Dockerfile |
 | Nikto: `executable file not found` | L'ENTRYPOINT deve essere `nikto.pl` |
@@ -324,7 +356,11 @@ Il giro completo, verificato sul laboratorio:
 6. calcola punteggio e gravità e fa valutare l'incident all'LLM locale (vedi [Valutazione con l'LLM](#valutazione-con-lllm)).
 
 Ogni file viene scritto con un nome temporaneo e poi rinominato, quindi nessuno legge file a metà.
-Se Nikto fallisce o non risponde entro `NIKTO_TIMEOUT_S`, l'incident prosegue senza i suoi rilievi.
+Se Nikto fallisce, o se `scanner-nikto` non conclude nessun job per `NIKTO_TIMEOUT_S`, l'incident prosegue senza i suoi rilievi.
+I job in coda dietro ad altri non scadono: aspettano il loro turno.
+
+**Standby del PC.** `scan-loop.sh` si accorge della sospensione perché la sua pausa di 5 s dura molto di più, e aspetta altri 15 s prima
+di riprendere. Senza questa attesa la scansione partirebbe con il Wi-Fi ancora scollegato e darebbe per spenti gli host accesi.
 
 **Avanzamento e blocco.** Panoramica e Scansioni mostrano le scansioni in corso e in coda (periodiche, manuali e
 Nikto), ognuna con una barra di avanzamento e un pulsante **Blocca** (o **Annulla**, se è in coda).
@@ -372,8 +408,8 @@ e dai dati del Debian Security Tracker.
 Durante l'analisi non si contatta nessun servizio esterno (RNF-4). Per le CVE il download dei feed è l'**unico traffico in uscita**
 del sistema e non invia nulla sulla rete monitorata.
 
-**Dalla dashboard** (Impostazioni → Vulnerabilità note, `backend/app/cve/online.py`): **Controlla aggiornamenti** confronta le
-impronte dei feed con quelle pubblicate da NVD, senza scaricare le CVE. L'aggiornamento prende solo le modifiche recenti e le
+**Dalla dashboard** (Impostazioni → Vulnerabilità note, `backend/app/cve/online.py`): **Controlla aggiornamenti** confronta i
+dati importati con quelli pubblicati da NVD e Debian, senza scaricare le CVE. L'aggiornamento prende solo le modifiche recenti e le
 annate mancanti; se l'ultimo ha più di 7 giorni controlla tutte le annate, perché NVD tiene le modifiche recenti solo per 8. Se si
 annulla, le annate già importate restano. I dati Debian (circa 18 MB) si aggiornano al massimo una volta al giorno. Gli incident già
 analizzati cambiano solo premendo **Rivaluta**.
@@ -649,6 +685,7 @@ Prova **end-to-end** sullo stack avviato, con le misure dei requisiti (RNF-1, RN
 | `backend/app/parsers/nmap.py` | XML di Nmap → host e porte aperte (con CPE e TLS). Rifiuta file troncati o sospetti |
 | `backend/app/parsers/nikto.py` | XML di Nikto → rilievi (scarta i segnaposto difettosi di Nikto 2.1.6) |
 | `backend/app/snapshots.py` | Salva la scansione come snapshot; gli host noti assenti dall'XML diventano **offline** (Nmap non riporta gli host spenti) |
+| `backend/app/cve/debian.py` | Valutazione di Debian sulle CVE dei suoi pacchetti |
 | `backend/app/diff.py` | Confronto con l'**ultimo stato noto** di ogni host: porte aperte, chiuse, servizi cambiati |
 | `backend/app/pipeline.py` | Regole RS-1.3/1.4: prima scansione → tutte le porte aperte; nessuna variazione → solo storico; porta web → Nikto; porta non web → CVE diretto |
 
