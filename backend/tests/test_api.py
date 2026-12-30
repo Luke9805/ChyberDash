@@ -123,14 +123,14 @@ def test_settings_roundtrip(client, data):
 
 def test_settings_errors_per_field(client):
     body = client.get("/settings").json() | {"intervalMin": 1, "targetSubnets": ["abc"], "retentionDays": 365}
-    del body["ollamaModel"]
+    body["ollamaModel"] = ""
     response = client.put("/settings", json=body)
     assert response.status_code == 422
     assert response.json() == {"errors": {
         "intervalMin": "Intervallo tra 5 e 1440 minuti.",
         "targetSubnets": "Sottorete non valida: 'abc'. Usa la notazione CIDR, ad es. 192.168.1.0/24.",
         "retentionDays": "Massimo 90 giorni (GDPR).",
-        "ollamaModel": "Campo obbligatorio.",
+        "ollamaModel": "Indica il modello Ollama.",
     }}
     assert client.get("/settings").json()["intervalMin"] == 30  # nulla è stato salvato
 
@@ -485,7 +485,7 @@ def test_engine_status(client, data, cve_engine, probe):
     assert engine_map(client)["ollama"] == (
         "da configurare", "qwen3.5:9b non scaricato. Installati: llama3:latest (si scelgono in Impostazioni → Modello)")
     probe.state["result"] = {"available": [], "loaded": []}
-    assert engine_map(client)["ollama"] == ("da configurare", "Nessun modello: docker compose run --rm ollama-pull qwen3.5:9b")
+    assert engine_map(client)["ollama"] == ("da configurare", "Nessun modello scaricato: sceglilo in Impostazioni → Modello")
     probe.state["result"] = ConnectionError("refused")
     assert engine_map(client)["ollama"] == ("arrestato", "Non raggiungibile")
 
@@ -493,7 +493,7 @@ def test_engine_status(client, data, cve_engine, probe):
 def test_engine_with_empty_cve_database(client, engine):
     empty = create_engine("sqlite://", connect_args={"check_same_thread": False}, poolclass=StaticPool)
     app.dependency_overrides[deps.get_cve_engine] = lambda: empty
-    assert engine_map(client)["database CVE"] == ("in attesa", "Vuoto: eseguire python -m app.cve.update")
+    assert engine_map(client)["database CVE"] == ("in attesa", "Vuoto: scaricalo in Impostazioni → Vulnerabilità note")
 
 
 def test_openapi_lists_dashboard_endpoints(client):

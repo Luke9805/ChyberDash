@@ -16,6 +16,12 @@ export function formatDuration(seconds: number): string {
   return total < 60 ? `${total} s` : `${Math.floor(total / 60)} min ${String(total % 60).padStart(2, '0')} s`
 }
 
+/** Dimensione di un file: 5230000000 → "5,2 GB". */
+export function formatBytes(bytes: number): string {
+  const [value, unit] = bytes >= 1e9 ? [bytes / 1e9, 'GB'] : [bytes / 1e6, 'MB']
+  return `${value.toLocaleString('it-IT', { maximumFractionDigits: unit === 'GB' ? 1 : 0 })} ${unit}`
+}
+
 export const PROFILE_LABEL: Record<ScanProfile, string> = {
   rapida: 'Rapida (-F)',
   servizi: 'Rilevamento servizi (-sV)',

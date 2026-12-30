@@ -329,6 +329,41 @@ class ActiveScanOut(ApiModel):
     stopping: bool = False  # blocco richiesto ma non ancora eseguito
 
 
+class ScanOutputOut(ApiModel):
+    text: str
+
+
+class OllamaModelOut(ApiModel):
+    """Modello di Ollama nella pagina Impostazioni."""
+
+    name: str
+    description: str
+    size_bytes: Optional[int] = None
+    status: Literal["scaricato", "non scaricato", "in download", "in verifica", "annullamento"]
+    in_use: bool
+    progress: Optional[int] = Field(default=None, ge=0, le=100)
+    downloaded_bytes: Optional[int] = None
+    error: Optional[str] = None  # ultimo download non riuscito
+
+
+class CveStatusOut(ApiModel):
+    """Database CVE nella pagina Impostazioni."""
+
+    count: int
+    updated_at: Optional[UtcDatetime] = None
+    complete: bool  # False: manca qualche annata
+    status: Literal["fermo", "in corso", "annullamento"]
+    current_feed: Optional[str] = None  # annata, oppure "modified"
+    done: int
+    total: int
+    error: Optional[str] = None  # perché l'ultimo aggiornamento non è riuscito
+
+
+class CveCheckOut(ApiModel):
+    available: bool
+    size_bytes: int
+
+
 class ScanStopOut(ApiModel):
     id: str
     status: Literal["in corso", "interrotta"]  # in corso: lo scanner la sta fermando

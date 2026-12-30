@@ -2,7 +2,7 @@
 #   default  rete di scansione (SCAN_SUBNET, default 172.30.77.0/24): scanner e bersaglio di laboratorio. Gli scanner raggiungono la rete
 #            da monitorare tramite il NAT di Docker; con il backend comunicano solo via file in ./data.
 #   interna  senza accesso a Internet (internal: true): backend, ollama, dashboard.
-#   uscita   traffico in uscita del backend: feed CVE di NVD e server SMTP delle notifiche.
+#   uscita   traffico in uscita del backend: feed CVE di NVD, server SMTP delle notifiche; ollama-download: modelli.
 #   web      pubblica la dashboard su 127.0.0.1 (una rete internal non può pubblicare porte).
 # Unica porta pubblicata: la dashboard su 127.0.0.1:3000. Per i test delle API: docker-compose.debug.yml.
 
@@ -63,6 +63,7 @@ services:
       - ./data:/data
     environment:
       OLLAMA_URL: http://ollama:11434
+      OLLAMA_PULL_URL: http://ollama-download:11434 # scarica i modelli scelti dalla dashboard
       OLLAMA_MODEL: ${OLLAMA_MODEL:-qwen3.5:9b}
       WATCHER_INTERVAL_S: ${WATCHER_INTERVAL_S:-5}
       NIKTO_MAXTIME: ${NIKTO_MAXTIME:-300} # lo stesso di scanner-nikto: serve per l'avanzamento
@@ -94,9 +95,11 @@ services:
       retries: 3
 
   # LLM locale (RNF-4): solo sulla rete interna, senza accesso a Internet. I modelli si scaricano
-  # con il servizio ollama-pull qui sotto, che usa lo stesso volume.
+  # con i servizi qui sotto, che usano lo stesso volume.
   ollama:
     image: ollama/ollama:0.40.21
+    environment:
+      OLLAMA_NOPRUNE: "1" # all'avvio non cancella i download ancora a metà
     volumes:
       - ollama-data:/root/.ollama
     networks: [interna]
@@ -107,11 +110,27 @@ services:
       retries: 5
     restart: unless-stopped
 
-  # Scarica un modello nel volume di ollama, poi termina:
+  # Scarica i modelli scelti in Impostazioni → Modello. È un secondo Ollama con accesso a Internet: riceve dal
+  # backend solo il nome del modello, mai dati della rete monitorata. All'avvio elimina i download abbandonati.
+  ollama-download:
+    image: ollama/ollama:0.40.21
+    volumes:
+      - ollama-data:/root/.ollama
+    networks: [uscita]
+    healthcheck:
+      test: ["CMD", "ollama", "list"]
+      interval: 30s
+      timeout: 5s
+      retries: 3
+    restart: unless-stopped
+
+  # Lo stesso da riga di comando, anche per modelli fuori elenco. Scarica un modello e termina:
   #   docker compose run --rm ollama-pull               (il modello di OLLAMA_MODEL)
-  #   docker compose run --rm ollama-pull qwen3:8b      (un altro modello: poi sceglierlo in Impostazioni → Modello)
+  #   docker compose run --rm ollama-pull qwen3:8b      (un altro modello: poi premere Usa in Impostazioni → Modello)
   ollama-pull:
     image: ollama/ollama:0.40.21
+    environment:
+      OLLAMA_NOPRUNE: "1"
     profiles: ["tools"]
     volumes:
       - ollama-data:/root/.ollama

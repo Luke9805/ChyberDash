@@ -18,6 +18,7 @@ import logging
 import os
 import sys
 import time
+import urllib.error
 import urllib.request
 from collections.abc import Iterable
 from datetime import datetime, timezone
@@ -119,14 +120,14 @@ def _now() -> str:
 
 # ───────────── download ─────────────
 
-def _get(url: str, *, attempts: int = 3) -> bytes | None:
+def _get(url: str, *, attempts: int = 3, timeout: float = 120) -> bytes | None:
     request = urllib.request.Request(url, headers={"User-Agent": USER_AGENT})
     for attempt in range(1, attempts + 1):
         try:
-            with urllib.request.urlopen(request, timeout=120) as response:
+            with urllib.request.urlopen(request, timeout=timeout) as response:
                 return response.read()
         except OSError as error:
-            if attempt == attempts:
+            if attempt == attempts or getattr(error, "code", None) == 404:
                 raise
             log.warning("%s: %s, nuovo tentativo tra %d s", url, error, 10 * attempt)
             time.sleep(10 * attempt)
@@ -143,10 +144,27 @@ def _download(url: str, target: Path) -> None:
     os.replace(tmp, target)
 
 
+def feed_path(name: str, feeds_dir: Path) -> Path:
+    return feeds_dir / f"nvdcve-2.0-{name}.json.gz"
+
+
+def feed_meta(name: str, *, attempts: int = 1, timeout: float = 15) -> dict[str, str] | None:
+    """Impronta e dimensione del feed pubblicato. None se è l'annata in corso e NVD non l'ha ancora pubblicata."""
+    try:
+        return parse_meta(_get(f"{FEED_URL}/nvdcve-2.0-{name}.meta", attempts=attempts, timeout=timeout).decode())
+    except urllib.error.HTTPError as error:
+        if error.code == 404 and name == str(datetime.now(timezone.utc).year):
+            return None
+        raise
+
+
 def update_feed(engine: Engine, name: str, *, feeds_dir: Path, keep: bool = False) -> dict[str, int] | None:
     """Scarica e importa nvdcve-2.0-<name>.json.gz, se è cambiato dall'ultimo import."""
     init_cve_db(engine)
-    meta = parse_meta(_get(f"{FEED_URL}/nvdcve-2.0-{name}.meta").decode())
+    meta = feed_meta(name, attempts=3, timeout=120)
+    if meta is None:
+        log.info("%s: non ancora pubblicato da NVD", name)
+        return None
     sha256 = meta.get("sha256", "").upper()
     with engine.connect() as connection:
         stored = connection.execute(select(feed.c.sha256).where(feed.c.name == name)).scalar_one_or_none()
@@ -154,7 +172,7 @@ def update_feed(engine: Engine, name: str, *, feeds_dir: Path, keep: bool = Fals
         log.info("%s: già aggiornato", name)
         return None
 
-    path = feeds_dir / f"nvdcve-2.0-{name}.json.gz"
+    path = feed_path(name, feeds_dir)
     log.info("%s: download (%s MB compressi)", name, round(int(meta.get("gzSize", 0)) / 1e6, 1))
     _download(f"{FEED_URL}/nvdcve-2.0-{name}.json.gz", path)
     try:
@@ -188,6 +206,7 @@ def main(argv: list[str] | None = None) -> int:
     parser = argparse.ArgumentParser(prog="python -m app.cve.update", description="Aggiorna il database CVE offline dai feed NVD")
     parser.add_argument("--years", type=_years, help=f"annate da scaricare, es. 2015-{datetime.now().year} (default: tutte)")
     parser.add_argument("--modified", action="store_true", help="solo il feed delle modifiche recenti")
+    parser.add_argument("--feed", help='un solo feed: "modified" o un\'annata (lo usa la dashboard)')
     parser.add_argument("--file", type=Path, action="append", default=[], help="importa un feed già scaricato (.json o .json.gz)")
     parser.add_argument("--keep", action="store_true", help="conserva i feed scaricati in data/cve/feeds")
     parser.add_argument("--status", action="store_true", help="mostra il contenuto del database")
@@ -206,6 +225,9 @@ def main(argv: list[str] | None = None) -> int:
         if args.file:
             for path in args.file:
                 import_file(engine, path, name=f"file:{path.name}")
+            return 0
+        if args.feed:
+            update_feed(engine, args.feed, feeds_dir=DATA_DIR / "cve" / "feeds", keep=args.keep)
             return 0
         names = [] if args.modified else [str(year) for year in (args.years or range(FIRST_YEAR, datetime.now().year + 1))]
         names.append("modified")  # sempre per ultimo: contiene le correzioni più recenti

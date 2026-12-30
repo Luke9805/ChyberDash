@@ -15,6 +15,7 @@ const NAV = [
   { href: '/scansioni', label: 'Scansioni', icon: 'radar' },
   { href: '/incident', label: 'Incident', icon: 'alert' },
   { href: '/storico', label: 'Storico', icon: 'history' },
+  { href: '/chiedi', label: 'Chiedi al modello', icon: 'sparkle' },
   { href: '/impostazioni', label: 'Impostazioni', icon: 'settings' },
 ]
 

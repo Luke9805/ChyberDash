@@ -221,6 +221,26 @@ def active_scans(data_dir: Path = DATA_DIR) -> list[ActiveScan]:
     return running + queued
 
 
+OUTPUT_MAX_BYTES = 64 * 1024
+CONTROL_CHARS = re.compile(r"[^\t\n\x20-\x7e\xa0-\U0010ffff]")
+
+
+def nikto_output(scan_id: str, data_dir: Path = DATA_DIR) -> str:
+    """Ciò che Nikto ha scritto finora (al massimo gli ultimi 64 KB). Il file è uno solo: vale per la scansione in corso."""
+    try:
+        with (data_dir / "status" / "nikto-progress.log").open("rb") as log:
+            size = log.seek(0, os.SEEK_END)
+            log.seek(max(0, size - OUTPUT_MAX_BYTES))
+            text = log.read().decode("utf-8", errors="replace")
+    except FileNotFoundError:
+        text = ""
+    # Controllo dopo la lettura: nel frattempo potrebbe essere partita la scansione successiva.
+    if (_reported_scan("nikto", data_dir) or {}).get("id") != scan_id:
+        raise UnknownScan(scan_id)
+    # Contiene testo scelto dal dispositivo scansionato: niente caratteri di controllo.
+    return CONTROL_CHARS.sub("", text)
+
+
 def request_stop(scan_id: str, data_dir: Path = DATA_DIR) -> str:
     """Blocca una scansione. Restituisce "interrotta" se era in coda, "in corso" se lo scanner la sta fermando."""
     scanner = _scanner_of(scan_id)

@@ -15,7 +15,9 @@ import json
 import logging
 import os
 import re
+import threading
 import time
+from contextlib import contextmanager
 from dataclasses import dataclass, field
 from typing import Literal
 
@@ -222,7 +224,7 @@ class OllamaClient:
             raise OllamaUnavailable(f"Ollama non raggiungibile: {error}") from error
         duration = time.monotonic() - started
         if response.status_code == 404:
-            raise OllamaUnavailable(f"modello {model} non trovato: eseguire 'docker compose run --rm ollama-pull {model}' o sceglierne un altro nelle Impostazioni")
+            raise OllamaUnavailable(f"modello {model} non trovato: scaricarlo o sceglierne un altro in Impostazioni → Modello")
         if response.status_code >= 400:
             raise OllamaUnavailable(f"Ollama ha risposto {response.status_code}: {response.text[:200]}")
 
@@ -282,7 +284,22 @@ def fallback_report(incident: models.Incident, reason: str) -> tuple[str, list[d
 
 # ───────────── worker ─────────────
 
+# Ollama risponde a una richiesta alla volta: chi aspetta in coda da lui rischia di superare OLLAMA_TIMEOUT_S.
+# Il turno si prende qui. È un Lock e non un RLock: la chat può rilasciarlo da un altro thread.
+inference = threading.Lock()
+_chats_waiting = 0
 _answering: int | None = None
+
+
+@contextmanager
+def chat_waiting():
+    """Finché una domanda della chat aspetta il turno, il worker non inizia un altro incident."""
+    global _chats_waiting
+    _chats_waiting += 1
+    try:
+        yield
+    finally:
+        _chats_waiting -= 1
 
 
 def answering() -> int | None:
@@ -313,6 +330,8 @@ class LlmWorker:
 
     def run_once(self) -> int | None:
         """Valuta il prossimo incident in attesa. Restituisce il suo id, o None se non c'è nulla da fare."""
+        if _chats_waiting:
+            return None
         now = self.clock()
         if self._generation != reset.generation():  # ripristino: gli id ripartono da 1
             self._generation = reset.generation()
@@ -328,11 +347,12 @@ class LlmWorker:
             package = build_package(session, incident)
         # La sessione è chiusa: nessuna transazione resta aperta durante l'inferenza.
         global _answering
-        _answering = incident_id
-        try:
-            return self._evaluate(incident_id, model, package, now)
-        finally:
-            _answering = None
+        with inference:
+            _answering = incident_id
+            try:
+                return self._evaluate(incident_id, model, package, now)
+            finally:
+                _answering = None
 
     def _evaluate(self, incident_id: int, model: str, package: dict, now: float) -> int:
         try:

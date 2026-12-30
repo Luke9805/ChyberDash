@@ -315,7 +315,7 @@ class QueueWatcher:
                 return
             available = self.cve_engine is not None and cve_count(self.cve_engine) > 0
             if not available and not self._warned_empty_cve_db:
-                log.warning("database CVE vuoto: gli incident proseguono senza CVE (python -m app.cve.update)")
+                log.warning("database CVE vuoto: gli incident proseguono senza CVE (si scarica da Impostazioni o con python -m app.cve.update)")
                 self._warned_empty_cve_db = True
             if available:
                 self._warned_empty_cve_db = False

@@ -37,6 +37,9 @@ CONTRACT = {
     "EngineStatus": schemas.EngineStatusOut,
     "ScanJob": schemas.ScanJobOut,
     "ActiveScan": schemas.ActiveScanOut,
+    "CveStatus": schemas.CveStatusOut,
+    "CveCheck": schemas.CveCheckOut,
+    "OllamaModel": schemas.OllamaModelOut,
 }
 
 

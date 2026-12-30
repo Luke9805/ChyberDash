@@ -105,8 +105,8 @@ Se su CPU supera i 60 s, nella relazione vanno riportati i valori misurati e ind
 
 ### RNF-4: nessun dato verso servizi esterni
 - Ollama è solo sulla rete `interna` (`internal: true`): `registry.ollama.ai` non si risolve. L'analisi resta in locale.
-- L'unico traffico in uscita è del backend (download dei feed NVD, senza dati della rete) e di `ollama-pull` (download
-  dei modelli).
+- L'unico traffico in uscita è del backend (download dei feed NVD, senza dati della rete) e di `ollama-download`/`ollama-pull` (download
+  dei modelli: ricevono solo il nome del modello).
 
 ### RNF-5: rete interna isolata; scanner con accesso solo alle sottoreti target
 - Dagli scanner, `backend` non si risolve per nome; le porte 8000 e 11434 di backend e Ollama risultano *filtered*

@@ -8,7 +8,7 @@ from fastapi import APIRouter, HTTPException
 from sqlmodel import col, select
 
 from .. import jobqueue, models
-from ..schemas import ActiveScanOut, ScanJobOut, ScanRequestIn, ScanStopOut, snapshot_code
+from ..schemas import ActiveScanOut, ScanJobOut, ScanOutputOut, ScanRequestIn, ScanStopOut, snapshot_code
 from .deps import DataDirDep, SessionDep
 
 router = APIRouter(tags=["scansioni"])
@@ -52,6 +52,15 @@ def stop_scan(scan_id: str, data_dir: DataDirDep):
         raise HTTPException(404, "Scansione non trovata") from error
     except jobqueue.ScanFinished as error:
         raise HTTPException(409, "La scansione è già terminata.") from error
+
+
+@router.get("/scans/{scan_id}/output", response_model=ScanOutputOut, response_model_by_alias=True)
+def scan_output(scan_id: str, data_dir: DataDirDep):
+    """Output grezzo di Nikto mentre lavora. A scansione finita si trova nell'incident (rawNikto)."""
+    try:
+        return ScanOutputOut(text=jobqueue.nikto_output(scan_id, data_dir))
+    except jobqueue.UnknownScan as error:
+        raise HTTPException(404, "Nikto non sta eseguendo questa scansione.") from error
 
 
 @router.get("/scans/files")

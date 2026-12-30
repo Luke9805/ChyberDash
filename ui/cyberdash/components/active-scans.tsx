@@ -6,6 +6,7 @@ import { type Activity, getActivity, stopScan } from '@/app/actions'
 import { formatDuration, PROFILE_LABEL } from '@/lib/format'
 import type { ActiveScan } from '@/lib/types'
 import { Icon } from './icon'
+import { NiktoOutput } from './nikto-output'
 import { PipelineStrip } from './ui'
 
 /** Ogni quanto chiedere l'elenco al backend: più spesso mentre c'è qualcosa in corso. */
@@ -127,6 +128,7 @@ export function ActiveScans({ refreshKey = '' }: { refreshKey?: string }) {
             >
               <i style={{ width: running && scan.progress != null ? `${scan.progress}%` : undefined }} />
             </div>
+            {running && scan.kind === 'nikto' && <NiktoOutput scanId={scan.id} />}
           </div>
         )
       })}

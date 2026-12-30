@@ -171,6 +171,7 @@ export function IncidentBrowser({ incidents, context, threshold }: Props) {
                 </div>
                 <div className="result-actions">
                   <button onClick={copyReport}><Icon name="copy" size={16} /> {copied ? 'Copiato' : 'Copia report'}</button>
+                  <Link href={`/chiedi?su=${incident.id}`}><Icon name="sparkle" size={16} /> Chiedi al modello</Link>
                   <Link href={`/scansioni?host=${incident.host}`}><Icon name="server" size={16} /> Host</Link>
                   <select
                     aria-label="Stato dell'incident"
@@ -220,7 +221,7 @@ export function IncidentBrowser({ incidents, context, threshold }: Props) {
                 )}
                 <div className="ports-table">
                   <div className="port-row cve-row table-head"><span>CVE</span><span>CVSS</span><span>DESCRIZIONE</span><span>GRAVITÀ</span></div>
-                  {incident.cves.length === 0 && <div className="port-row empty">{incident.cveChecked === false ? 'CVE non controllate: importa il database con «docker compose exec backend python -m app.cve.update».' : 'Nessuna CVE nota per le versioni rilevate: la valutazione si basa sulla configurazione del servizio.'}</div>}
+                  {incident.cves.length === 0 && <div className="port-row empty">{incident.cveChecked === false ? 'CVE non controllate: scarica il database in Impostazioni → Vulnerabilità note.' : 'Nessuna CVE nota per le versioni rilevate: la valutazione si basa sulla configurazione del servizio.'}</div>}
                   {incident.cves.map((cve) => (
                     <div className="port-row cve-row" key={cve.cveId}>
                       <span><strong>{cve.cveId}</strong></span>

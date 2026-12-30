@@ -17,6 +17,7 @@ from ..jobqueue import SCAN_MAX_AGE_S, read_heartbeat
 from ..cve.db import cve_count, feed
 from ..schemas import EngineStatusOut
 from ..notify import configuration_problem
+from ..ollama_models import with_tag
 from .deps import CveEngineDep, DataDirDep, MailerDep, OllamaProbeDep, SessionDep
 
 router = APIRouter(tags=["stato"])
@@ -46,25 +47,21 @@ def scanner_status(data_dir: Path, name: str, now: float, *, idle_detail: str) -
     return EngineStatusOut(container=container, status="in attesa", detail=detail)
 
 
-def _with_tag(model: str) -> str:
-    return model if ":" in model else f"{model}:latest"
-
-
 def ollama_status(probe, model: str) -> EngineStatusOut:
     try:
         info = probe()
     except Exception:  # connessione rifiutata, timeout, risposta non valida
         return EngineStatusOut(container="ollama", status="arrestato", detail="Non raggiungibile")
-    wanted = _with_tag(model)
-    if wanted in {_with_tag(name) for name in info.get("loaded", [])}:
+    wanted = with_tag(model)
+    if wanted in {with_tag(name) for name in info.get("loaded", [])}:
         return EngineStatusOut(container="ollama", status="attivo", detail=f"{model} caricato")
-    if wanted in {_with_tag(name) for name in info.get("available", [])}:
+    if wanted in {with_tag(name) for name in info.get("available", [])}:
         return EngineStatusOut(container="ollama", status="in attesa", detail=f"{model} pronto, si carica al primo incident")
     # Il container funziona: manca solo il modello scelto nelle Impostazioni.
     if installed := info.get("available", []):
         detail = f"{model} non scaricato. Installati: {', '.join(installed)} (si scelgono in Impostazioni → Modello)"
     else:
-        detail = f"Nessun modello: docker compose run --rm ollama-pull {model}"
+        detail = "Nessun modello scaricato: sceglilo in Impostazioni → Modello"
     return EngineStatusOut(container="ollama", status="da configurare", detail=detail)
 
 
@@ -112,6 +109,6 @@ def engine_status(session: SessionDep, data_dir: DataDirDep, cve_engine: CveEngi
             updated = connection.execute(sa_select(func.max(feed.c.imported_at))).scalar_one()
         cve_db = EngineStatusOut(container="database CVE", status="attivo", detail=f"{cves} CVE · aggiornato il {updated[:10]}")
     else:
-        cve_db = EngineStatusOut(container="database CVE", status="in attesa", detail="Vuoto: eseguire python -m app.cve.update")
+        cve_db = EngineStatusOut(container="database CVE", status="in attesa", detail="Vuoto: scaricalo in Impostazioni → Vulnerabilità note")
 
     return [nmap, nikto, backend, ollama_status(probe, settings.ollama_model), database, cve_db, notify_status(session, mailer, settings)]

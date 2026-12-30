@@ -162,3 +162,20 @@ def test_ids_created_by_the_backend_are_accepted(data):
     scan_id = jobqueue.enqueue_nmap("172.30.99.10", "rapida", ["172.30.99.0/24"], data)
     assert jobqueue.request_stop(scan_id, data) == "interrotta"
     assert jobqueue.SCAN_IDS["nikto"].fullmatch(jobqueue.new_nikto_name())
+
+
+# ───────────── output di Nikto ─────────────
+
+def test_nikto_output_of_the_running_scan(client, data):
+    url = f"/scans/{NIKTO}/output"
+    log = write(data / "status" / "nikto-progress.log", "- Nikto v2.1.6\n+ Server: \x1b[31mfinto\x00\n")
+    assert client.get(url).status_code == 404  # nessuna scansione in corso
+    running(data, "nikto", id=NIKTO, target="172.30.99.10:80")
+    assert client.get(url).json() == {"text": "- Nikto v2.1.6\n+ Server: [31mfinto\n"}
+    assert client.get("/scans/nikto-ffffffffffff/output").status_code == 404
+    assert client.get(f"/scans/{MANUAL}/output").status_code == 404
+    log.write_text("x" * 100_000 + "fine")
+    text = client.get(url).json()["text"]
+    assert len(text) == jobqueue.OUTPUT_MAX_BYTES and text.endswith("fine")
+    log.unlink()
+    assert client.get(url).json() == {"text": ""}

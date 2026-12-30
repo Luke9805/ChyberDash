@@ -12,10 +12,12 @@ from sqlmodel import Session
 
 from .. import jobqueue, models
 from ..auth import AuthError, user_from_token
+from ..cve import online
 from ..cve.db import cve_engine
 from ..db import get_session
 from ..llm import OLLAMA_URL
 from ..notify import Mailer, SmtpConfig
+from ..ollama_models import ModelDownloads
 
 SessionDep = Annotated[Session, Depends(get_session)]
 
@@ -38,11 +40,27 @@ def probe_ollama() -> dict:
     return {
         "available": [model["name"] for model in tags.json().get("models", [])],
         "loaded": [model["name"] for model in running.json().get("models", [])],
+        "sizes": {model["name"]: model.get("size") for model in tags.json().get("models", [])},
     }
 
 
 def get_ollama_probe():
     return probe_ollama
+
+
+def remove_ollama_model(name: str) -> None:
+    with httpx.Client(base_url=OLLAMA_URL, timeout=30) as client:
+        client.post("/api/generate", json={"model": name, "keep_alive": 0})  # lo toglie prima dalla memoria
+        client.request("DELETE", "/api/delete", json={"model": name}).raise_for_status()
+
+
+def get_model_remover():
+    return remove_ollama_model
+
+
+@lru_cache
+def get_model_downloads() -> ModelDownloads:
+    return ModelDownloads()
 
 
 @lru_cache
@@ -54,6 +72,25 @@ def get_mailer() -> Mailer:
 DataDirDep = Annotated[Path, Depends(get_data_dir)]
 CveEngineDep = Annotated[Engine, Depends(get_cve_engine)]
 OllamaProbeDep = Annotated[object, Depends(get_ollama_probe)]
+def get_chat_transport() -> httpx.AsyncBaseTransport | None:
+    """None: rete vera. Nei test si sostituisce con un Ollama finto."""
+    return None
+
+
+@lru_cache
+def get_cve_updates() -> online.CveUpdates:
+    return online.CveUpdates()
+
+
+def get_cve_check():
+    return online.check
+
+
+CveUpdatesDep = Annotated[online.CveUpdates, Depends(get_cve_updates)]
+CveCheckDep = Annotated[object, Depends(get_cve_check)]
+ChatTransportDep = Annotated[object, Depends(get_chat_transport)]
+ModelDownloadsDep = Annotated[ModelDownloads, Depends(get_model_downloads)]
+ModelRemoverDep = Annotated[object, Depends(get_model_remover)]
 MailerDep = Annotated[Mailer, Depends(get_mailer)]
 
 

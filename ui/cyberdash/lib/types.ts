@@ -175,6 +175,40 @@ export type ActiveScan = {
   stopping: boolean
 }
 
+/** Database CVE offline, con l'avanzamento dell'eventuale aggiornamento. */
+export type CveStatus = {
+  count: number
+  updatedAt?: string | null
+  /** false: manca qualche annata. */
+  complete: boolean
+  status: 'fermo' | 'in corso' | 'annullamento'
+  /** Annata in importazione, oppure "modified" (modifiche recenti). */
+  currentFeed?: string | null
+  done: number
+  total: number
+  /** Perché l'ultimo aggiornamento non è riuscito. */
+  error?: string | null
+}
+
+export type CveCheck = {
+  available: boolean
+  sizeBytes: number
+}
+
+/** Modello di Ollama nella pagina Impostazioni. */
+export type OllamaModel = {
+  name: string
+  description: string
+  /** Spazio occupato, o dimensione del download se non è ancora scaricato. */
+  sizeBytes?: number | null
+  status: 'scaricato' | 'non scaricato' | 'in download' | 'in verifica' | 'annullamento'
+  inUse: boolean
+  progress?: number | null
+  downloadedBytes?: number | null
+  /** Perché l'ultimo download non è riuscito. */
+  error?: string | null
+}
+
 export type NotifyChannel = 'email' | 'telegram' | 'webhook'
 
 export type Settings = {

@@ -9,7 +9,7 @@ import { redirect } from 'next/navigation'
 import { getSession } from '@/lib/auth'
 import { BackendUnavailable, backendFetch, errorDetail } from '@/lib/backend'
 import { deleteSessionCookie, setSessionCookie } from '@/lib/session'
-import type { ActiveScan, Incident, IncidentAnalysis, IncidentStatus, ScanJob, ScanProfile, Settings } from '@/lib/types'
+import type { ActiveScan, CveCheck, CveStatus, Incident, IncidentAnalysis, IncidentStatus, OllamaModel, ScanJob, ScanProfile, Settings } from '@/lib/types'
 
 const UNAVAILABLE = 'Il backend non risponde: controlla che il container sia avviato.'
 
@@ -96,6 +96,89 @@ export async function stopScan(id: string): Promise<StopResult> {
   }
 }
 
+/** Output grezzo di Nikto mentre lavora; null se la scansione è finita o il backend non risponde. */
+export async function getScanOutput(id: string): Promise<string | null> {
+  try {
+    const response = await call(`/scans/${encodeURIComponent(id)}/output`)
+    return response.ok ? ((await response.json()) as { text: string }).text : null
+  } catch (error) {
+    unavailable(error)
+    return null
+  }
+}
+
+export type ModelsResult = { ok: true; models: OllamaModel[] } | { ok: false; error: string }
+
+/** Modelli di Ollama, con l'avanzamento dell'eventuale download. */
+export async function getModels(): Promise<ModelsResult> {
+  try {
+    const response = await call('/models')
+    if (response.ok) return { ok: true, models: (await response.json()) as OllamaModel[] }
+    return { ok: false, error: await errorDetail(response, `Elenco dei modelli non disponibile (errore ${response.status}).`) }
+  } catch (error) {
+    return { ok: false, error: unavailable(error) }
+  }
+}
+
+export type ActionResult = { ok: true } | { ok: false; error: string }
+
+async function postAction(path: string, body: unknown, failure: string): Promise<ActionResult> {
+  try {
+    const response = await call(path, { method: 'POST', ...json(body) })
+    if (!response.ok) return { ok: false, error: await errorDetail(response, `${failure} (errore ${response.status}).`) }
+    refresh()
+    return { ok: true }
+  } catch (error) {
+    return { ok: false, error: unavailable(error) }
+  }
+}
+
+/** Usa un modello; se manca, il backend lo scarica e lo attiva a download finito. */
+export async function chooseModel(model: string): Promise<ActionResult> {
+  return postAction('/models/use', { model }, 'Modello non cambiato')
+}
+
+export async function stopModelDownload(): Promise<ActionResult> {
+  return postAction('/models/stop', {}, 'Download non annullato')
+}
+
+export async function removeModel(model: string): Promise<ActionResult> {
+  return postAction('/models/remove', { model }, 'Modello non rimosso')
+}
+
+export type CveStatusResult = { ok: true; status: CveStatus } | { ok: false; error: string }
+
+export async function getCveStatus(): Promise<CveStatusResult> {
+  try {
+    const response = await call('/cve')
+    if (response.ok) return { ok: true, status: (await response.json()) as CveStatus }
+    return { ok: false, error: await errorDetail(response, `Stato del database CVE non disponibile (errore ${response.status}).`) }
+  } catch (error) {
+    return { ok: false, error: unavailable(error) }
+  }
+}
+
+export type CveCheckResult = { ok: true; check: CveCheck } | { ok: false; error: string }
+
+/** Chiede a NVD se ci sono CVE più recenti, senza scaricarle. */
+export async function checkCveUpdates(): Promise<CveCheckResult> {
+  try {
+    const response = await call('/cve/check', { method: 'POST' })
+    if (response.ok) return { ok: true, check: (await response.json()) as CveCheck }
+    return { ok: false, error: await errorDetail(response, `Controllo non riuscito (errore ${response.status}).`) }
+  } catch (error) {
+    return { ok: false, error: unavailable(error) }
+  }
+}
+
+export async function startCveUpdate(): Promise<ActionResult> {
+  return postAction('/cve/update', {}, 'Aggiornamento non avviato')
+}
+
+export async function stopCveUpdate(): Promise<ActionResult> {
+  return postAction('/cve/stop', {}, 'Aggiornamento non annullato')
+}
+
 export type SaveResult =
   | { ok: true; settings: Settings }
   | { ok: false; errors: Partial<Record<keyof Settings, string>>; message?: string }
@@ -103,7 +186,7 @@ export type SaveResult =
 /** Salvataggio delle impostazioni: il backend valida ogni campo e riallinea subito gli scanner. */
 export async function saveSettings(input: Settings): Promise<SaveResult> {
   try {
-    const response = await call('/settings', { method: 'PUT', ...json(input) })
+    const response = await call('/settings', { method: 'PUT', ...json({ ...input, ollamaModel: undefined }) }) // il modello si sceglie con chooseModel
     if (response.ok) {
       refresh()
       return { ok: true, settings: (await response.json()) as Settings }

@@ -352,6 +352,7 @@ export function ScanWorkspace({ hosts, snapshots, incidents, history: historyEnt
               </div>
               <div className="result-actions">
                 <button onClick={copyOutput}><Icon name="copy" size={16} /> {copied ? 'Copiato' : 'Copia output'}</button>
+                <Link href={`/chiedi?su=${host.ip}`}><Icon name="sparkle" size={16} /> Chiedi al modello</Link>
                 {incident && <Link href={`/incident?id=${incident.id}`}><Icon name="alert" size={16} /> {incident.id}</Link>}
               </div>
             </header>

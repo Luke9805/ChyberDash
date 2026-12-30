@@ -4,7 +4,9 @@ import { type FormEvent, useState } from 'react'
 import { saveSettings, sendTestEmail, type TestEmailResult } from '@/app/actions'
 import { SEVERITY_LABEL, SEVERITY_ORDER } from '@/lib/severity'
 import type { NotifyChannel, Settings } from '@/lib/types'
+import { CvePanel } from './cve-panel'
 import { Icon } from './icon'
+import { ModelPanel } from './model-panel'
 
 const CHANNEL_LABEL: Record<NotifyChannel, string> = { email: 'Email', telegram: 'Telegram', webhook: 'Webhook' }
 const CHANNEL_HINT: Record<NotifyChannel, string> = { email: 'Destinatari email', telegram: 'Chat ID', webhook: 'URL del webhook interno' }
@@ -26,6 +28,7 @@ export function SettingsForm({ initial }: { initial: Settings }) {
 
   // values.targetSubnets non segue il testo in modifica: le reti si leggono da "subnets".
   const draft: Settings = { ...values, targetSubnets: parseSubnets(subnets) }
+  // Il modello non fa parte del modulo: lo gestisce ModelPanel.
   const dirty = (Object.keys(baseline) as (keyof Settings)[]).some((key) => String(draft[key]) !== String(baseline[key]))
 
   async function onTestEmail() {
@@ -130,30 +133,25 @@ export function SettingsForm({ initial }: { initial: Settings }) {
           </div>
         </section>
 
-        <section className="panel">
-          <div className="panel-head"><div><p className="eyebrow">Ollama</p><h2>Modello linguistico locale</h2></div></div>
-          <div className="panel-body form-grid">
-            <label className="field">
-              <span>Modello</span>
-              <input value={values.ollamaModel} onChange={(e) => set('ollamaModel', e.target.value)} spellCheck={false} />
-              {errors.ollamaModel ? <small className="error">{errors.ollamaModel}</small> : <small>Un modello quantizzato da pochi miliardi di parametri resta sotto i 60 s per incident su una macchina con 16 GB di RAM.</small>}
-            </label>
-          </div>
-        </section>
+        <ModelPanel />
 
-        <section className="panel">
-          <div className="panel-head"><div><p className="eyebrow">Privacy</p><h2>Conservazione dei dati</h2></div></div>
-          <div className="panel-body form-grid">
-            <label className="field">
-              <span>Conserva lo storico per</span>
-              <div className="inline-field">
-                <input type="number" min={1} max={90} value={values.retentionDays} onChange={(e) => set('retentionDays', Number(e.target.value))} />
-                <select value="giorni" disabled aria-label="Unità"><option value="giorni">giorni</option></select>
-              </div>
-              {errors.retentionDays ? <small className="error">{errors.retentionDays}</small> : <small>Al massimo 90 giorni; i dati più vecchi si cancellano entro un&apos;ora. Si conservano solo metadati tecnici (IP, porte, versioni), mai il traffico degli utenti.</small>}
-            </label>
-          </div>
-        </section>
+        <div className="settings-column">
+          <section className="panel">
+            <div className="panel-head"><div><p className="eyebrow">Privacy</p><h2>Conservazione dei dati</h2></div></div>
+            <div className="panel-body form-grid">
+              <label className="field">
+                <span>Conserva lo storico per</span>
+                <div className="inline-field">
+                  <input type="number" min={1} max={90} value={values.retentionDays} onChange={(e) => set('retentionDays', Number(e.target.value))} />
+                  <select value="giorni" disabled aria-label="Unità"><option value="giorni">giorni</option></select>
+                </div>
+                {errors.retentionDays ? <small className="error">{errors.retentionDays}</small> : <small>Al massimo 90 giorni; i dati più vecchi si cancellano entro un&apos;ora. Si conservano solo metadati tecnici (IP, porte, versioni), mai il traffico degli utenti.</small>}
+              </label>
+            </div>
+          </section>
+
+          <CvePanel />
+        </div>
       </div>
 
       <div className="form-actions">

@@ -49,12 +49,14 @@ def get_settings(session: SessionDep):
     responses={422: {"description": "Campi non validi: {\"errors\": {campo: messaggio}}"}},
 )
 def put_settings(session: SessionDep, data_dir: DataDirDep, payload: dict = Body(...)):
+    settings = session.get(models.Settings, 1)
+    # Il modello si sceglie con POST /models/use: se manca resta quello attuale.
+    payload.setdefault("ollamaModel", settings.ollama_model)
     try:
         incoming = SettingsSchema.model_validate(payload)
     except ValidationError as error:
         return JSONResponse(status_code=422, content={"errors": field_errors(error)})
 
-    settings = session.get(models.Settings, 1)
     for name, value in incoming.model_dump().items():
         setattr(settings, name, value)
     session.commit()

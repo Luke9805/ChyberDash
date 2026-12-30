@@ -168,7 +168,7 @@ def test_request_to_ollama(session):
 @pytest.mark.parametrize(
     ("reply", "error", "message"),
     [
-        (httpx.Response(404, json={"error": "model 'qwen3.5:9b' not found"}), OllamaUnavailable, "ollama-pull qwen3.5:9b"),
+        (httpx.Response(404, json={"error": "model 'qwen3.5:9b' not found"}), OllamaUnavailable, "modello qwen3.5:9b non trovato"),
         (httpx.Response(500, text="out of memory"), OllamaUnavailable, "500"),
         (chat_reply("non è JSON"), LlmError, "schema"),
         (chat_reply({"riskDescription": "troppo breve", "mitigations": []}), LlmError, "schema"),

@@ -35,20 +35,19 @@ Apri <http://127.0.0.1:3000> e scegli nome utente e password (almeno 12 caratter
 l'amministratore non esiste, può crearlo chiunque apra la pagina da questo PC.
 
 ### 3. Scarica il modello dell'LLM
-```bash
-docker compose run --rm ollama-pull
-```
-Scarica `qwen3.5:9b`, il modello predefinito. Se ne preferisci un altro, indicane il nome e poi scrivi **lo stesso nome**
-in **Impostazioni → Modello**:
-```bash
-docker compose run --rm ollama-pull qwen3:8b
-```
+In **Impostazioni → Modello linguistico locale** premi **Scarica e usa** accanto a uno dei tre modelli:
+
+| Modello | Download |
+|---|---|
+| `qwen3.5:9b` (predefinito) | 6,6 GB |
+| `qwen3:8b` | 5,2 GB |
+| `llama3.1:8b` | 4,9 GB |
+
+La pagina mostra l'avanzamento; puoi continuare con i passi successivi. A download finito il modello è già in uso.
+Senza una scheda grafica NVIDIA configurata, la valutazione di un incident può richiedere più di un minuto.
 
 ### 4. Scarica il database delle vulnerabilità
-```bash
-docker compose exec backend python -m app.cve.update
-```
-Dura alcuni minuti. Senza questo passaggio CyberDash funziona, ma **non controlla le vulnerabilità note (CVE)**.
+In **Impostazioni → Vulnerabilità note** premi **Scarica il database**. Dura alcuni minuti, con l'avanzamento sulla pagina. Senza questo passaggio CyberDash funziona, ma **non controlla le vulnerabilità note (CVE)**.
 
 ### 5. Autorizza la tua rete
 All'inizio CyberDash non scansiona nulla: devi indicare tu le reti permesse.
@@ -91,7 +90,10 @@ Per controllarle, scegli il dispositivo e premi **Analizza le porte**. Il risult
 | Fermare CyberDash | `docker compose stop` |
 | Riavviarlo | `docker compose up -d` |
 | Aggiornarlo | `git pull`, poi `docker compose up -d --build`. Dati e impostazioni restano |
-| Aggiornare le CVE (almeno una volta a settimana) | `docker compose exec backend python -m app.cve.update --modified` |
+| Aggiornare le CVE (almeno una volta a settimana) | **Impostazioni → Vulnerabilità note → Controlla aggiornamenti** |
+| Capire meglio un incident o una porta | Scheda **Chiedi al modello**: scegli l'argomento e scrivi la domanda ([dettagli](#chiedi-al-modello)) |
+| Cambiare modello o liberare spazio | **Impostazioni → Modello linguistico locale**: **Usa**, **Scarica e usa** o **Rimuovi** |
+| Vedere cosa sta facendo Nikto | In **Scansioni**, sotto la barra di Nikto, apri **Output grezzo di Nikto** |
 | Vedere cosa succede | `docker compose logs -f backend` (oppure `scanner-nmap`, `scanner-nikto`, `ollama`) |
 | Cambiare una password dimenticata | `docker compose exec backend python -m app.auth set-password <nome>` |
 | Ricevere le email | [Notifiche email](#notifiche-email) |
@@ -212,13 +214,15 @@ Nessuno dei due tocca `data/`: per cancellare utenti e storico vedi [Ripartire d
 | `ports are not available ... forbidden by its access permissions` (Windows) | Porta riservata da Windows: cambiare `DASHBOARD_PORT` (o `BACKEND_PORT`) |
 | `address already in use` sulla porta 3000 | Un'altra applicazione (es. `npm run dev`) usa la porta: fermarla o impostare `DASHBOARD_PORT` |
 | `Pool overlaps with other one on this address space` | La sottorete degli scanner coincide con un'altra rete: cambiare `SCAN_SUBNET` nel `.env` |
-| `ollama` è "da configurare" | Il container funziona, ma il modello scelto non è scaricato: scriverne uno installato in Impostazioni → Modello, oppure `docker compose run --rm ollama-pull <modello>` |
-| `ollama pull` dentro il container `ollama`: errore di rete | Voluto: Ollama non ha accesso a Internet. Usare `docker compose run --rm ollama-pull <modello>` |
+| `ollama` è "da configurare" | Il container funziona, ma il modello scelto non è scaricato: premere **Scarica e usa** (o **Usa**) in Impostazioni → Modello |
+| Download del modello: "ollama-download non risponde" | Avviare il servizio: `docker compose up -d ollama-download` |
+| Il download del modello si è fermato dopo un riavvio | Premere di nuovo **Scarica e usa**. Riparte da dove era arrivato, a meno che sia stato riavviato anche `ollama-download` |
+| `ollama pull` dentro il container `ollama`: errore di rete | Voluto: Ollama non ha accesso a Internet. Usare la pagina Impostazioni o `docker compose run --rm ollama-pull <modello>` |
 | `curl localhost:18000` non risponde | Le API non sono più pubblicate: aggiungere `-f docker-compose.debug.yml` (vedi [API da terminale](#api-da-terminale)) |
 | `/scans` risponde liste vuote | Gli XML non sono nel volume: avviare una scansione (non sono su git) |
 | `scanner-nmap` scrive "nessuna sottorete autorizzata" | Default sicuro: autorizzare una sottorete in Impostazioni ([passo 5](#5-autorizza-la-tua-rete)) |
 | Un job finisce in `data/jobs/*/failed/` | Bersaglio o profilo non validi, oppure scansione fallita: vedi `data/status/*-last-error.log` |
-| Log del backend: "database CVE vuoto" | Importare i feed: `docker compose exec backend python -m app.cve.update` |
+| Log del backend: "database CVE vuoto" | Scaricarlo in Impostazioni → Vulnerabilità note |
 | Backend: `no such column` o `no such table` dopo un aggiornamento | Le colonne nuove si aggiungono da sole al riavvio del backend; se nel log c'è "colonna ... non aggiunta", cancellare `data/cyberdash.db*` (si perde lo storico) |
 | Notifica "Server SMTP non configurato" | `SMTP_HOST` vuoto nel `.env`: impostarlo e riavviare il backend (`docker compose up -d backend`) |
 | Notifica "non raggiungibile" | Nome o porta del server SMTP errati, oppure server spento; con Mailpit: `docker compose --profile test up -d mailpit` |
@@ -253,7 +257,8 @@ Da qui in poi: come è fatto CyberDash e come svilupparlo. Per usarlo non serve.
 | `backend` | build da `backend/` | API FastAPI, database, orchestratore della pipeline. Nessuna porta pubblicata |
 | `ollama` | `ollama/ollama:0.40.21` | LLM locale, solo sulla rete interna: **nessun accesso a Internet** |
 | `dashboard` | build da `ui/cyberdash/` | Interfaccia web (Next.js) su <http://127.0.0.1:3000>: l'unico punto di accesso |
-| `ollama-pull` | `ollama/ollama:0.40.21` | Su richiesta (profilo `tools`): scarica un modello nel volume di Ollama e termina |
+| `ollama-download` | `ollama/ollama:0.40.21` | Scarica i modelli scelti dalla dashboard nel volume di Ollama. Ha accesso a Internet, ma riceve solo il nome del modello |
+| `ollama-pull` | `ollama/ollama:0.40.21` | Su richiesta (profilo `tools`): scarica un modello da riga di comando e termina |
 | `mailpit` | `axllent/mailpit:v1.35.0` | Solo per i test (profilo `test`): server SMTP finto che raccoglie le notifiche, interfaccia su <http://127.0.0.1:8025> |
 
 Gli scanner partono con `docker compose up` e restano attivi: comunicano col backend tramite file nel volume
@@ -265,15 +270,16 @@ Si possono ancora lanciare a mano con `docker compose run` (vedi [Scansioni a ma
 |---|---|---|---|
 | `default` (`SCAN_SUBNET`) | scanner-nmap, scanner-nikto, lab-nginx | sì, tramite NAT | gli scanner devono raggiungere la rete da monitorare |
 | `interna` (`internal: true`) | backend, ollama, dashboard | **no** | dati e LLM restano isolati |
-| `uscita` | backend (e mailpit, ollama-pull) | sì | feed CVE di NVD e server SMTP delle notifiche |
+| `uscita` | backend, ollama-download (e mailpit, ollama-pull) | sì | feed CVE di NVD, server SMTP delle notifiche e modelli di Ollama |
 | `web` | dashboard | sì | serve a pubblicare la porta 3000 (una rete `internal` non può pubblicarne) |
 
 - Gli scanner **non raggiungono** backend né Ollama: comunicano solo tramite file in `./data`, e accettano solo
   bersagli e profili, mai opzioni.
-- Ollama non ha accesso a Internet: il modello non può inviare dati all'esterno. I modelli si scaricano con il servizio
-  `ollama-pull`, che usa lo stesso volume e poi termina (`docker compose exec ollama ollama pull` qui non funziona).
+- Ollama non ha accesso a Internet: il modello non può inviare dati all'esterno. I modelli li scarica un secondo Ollama,
+  `ollama-download`, che condivide solo il volume dei modelli e non riceve mai dati della rete monitorata
+  (`docker compose exec ollama ollama pull` qui non funziona).
 - L'unica porta pubblicata è quella della dashboard, solo su `127.0.0.1`. Il traffico in uscita del backend è limitato
-  al download dei feed CVE (comando manuale) e alle email verso il server SMTP configurato.
+  al download dei feed CVE (solo su richiesta) e alle email verso il server SMTP configurato.
 
 **Scansionare la LAN reale.** Dalla rete Docker, Nmap raggiunge la LAN attraverso il NAT. Non c'è rilevamento ARP né
 indirizzo MAC, e alcuni host (o firewall) rispondono in modo diverso. Su **Linux** gli scanner possono usare la rete
@@ -322,6 +328,8 @@ Nikto), ognuna con una barra di avanzamento e un pulsante **Blocca** (o **Annull
   diventa una fascia della barra: host 0-20%, porte 20-55%, servizi 55-97%, script 97-99%. Su reti più grandi di una /24
   Nmap lavora a gruppi e la barra può restare ferma a lungo su un valore alto. Nmap scrive l'avanzamento solo se ha
   un terminale, quindi `scan-loop.sh` lo avvia con `script`.
+- Mentre Nikto lavora, **Output grezzo di Nikto** (chiuso all'inizio) mostra ciò che scrive, aggiornato ogni 2 secondi. A
+  scansione finita i rilievi restano in Scansioni, nell'output grezzo dell'host.
 - Il blocco ferma solo la scansione scelta, in circa 3 secondi. I risultati parziali si scartano: importarli farebbe
   risultare spenti gli host non ancora controllati.
 - Dopo il blocco di una **periodica** la successiva parte all'orario previsto. Se si blocca **Nikto**, l'incident
@@ -356,9 +364,15 @@ Il backend riscrive subito `data/config/scan.json` e lo scanner parte (`docker c
 
 ## Database CVE offline
 Le vulnerabilità note vengono cercate in un database locale (`data/cve.db`), costruito dai feed pubblici di NVD.
-Durante l'analisi non si contatta nessun servizio esterno (RNF-4). Il download dei feed è l'**unico traffico in uscita**
+Durante l'analisi non si contatta nessun servizio esterno (RNF-4). Per le CVE il download dei feed è l'**unico traffico in uscita**
 del sistema e non invia nulla sulla rete monitorata.
 
+**Dalla dashboard** (Impostazioni → Vulnerabilità note, `backend/app/cve/online.py`): **Controlla aggiornamenti** confronta le
+impronte dei feed con quelle pubblicate da NVD, senza scaricare le CVE. L'aggiornamento prende solo le modifiche recenti e le
+annate mancanti; se l'ultimo ha più di 7 giorni controlla tutte le annate, perché NVD tiene le modifiche recenti solo per 8. Se si
+annulla, le annate già importate restano. Gli incident già analizzati non vengono ricalcolati.
+
+**Da riga di comando:**
 ```bash
 docker compose exec backend python -m app.cve.update             # prima volta: tutte le annate dal 2002 (alcuni minuti)
 docker compose exec backend python -m app.cve.update --modified  # aggiornamento rapido: modifiche degli ultimi 8 giorni
@@ -412,12 +426,28 @@ Il tempo dipende quasi solo dalla velocità di generazione (circa 8 token/s qui)
 predefinita del compose) i tempi possono superare i 60 s: per RNF-1 conviene la GPU o un modello più piccolo.
 Le misure vanno ripetute con `qwen3.5:9b` sulla macchina della demo.
 
+## Chiedi al modello
+Chat testuale con l'LLM locale (`backend/app/chat.py`). Si apre dalla scheda in alto o con **Chiedi al modello** in un incident
+o in un host, già sull'argomento giusto.
+- **Cosa vede il modello:** un riassunto dell'argomento scelto (tutta la rete, un host o un incident), più gli incident
+  (`INC-0002`) e gli IP nominati nelle domande. Non vede l'output grezzo e non può avviare scansioni né cambiare nulla.
+- **Privacy:** tutto resta in locale. La conversazione non viene salvata: si cancella ricaricando la pagina.
+- **Tempi:** la risposta compare mentre viene scritta. Con `qwen3:8b` solo su CPU (Ryzen 7 PRO 5850U), domanda su un incident
+  con 5 porte: prima parola dopo 57 s, compreso il caricamento del modello, e risposta completa in 81 s. La domanda
+  successiva è iniziata dopo 8 s, perché i dati erano già stati letti.
+- **Turni:** il modello risponde a una richiesta alla volta. Se sta valutando un incident la chat aspetta, poi passa avanti
+  agli altri incident in coda.
+- **Limiti:** il modello può sbagliare. Se cita una CVE che non è nei dati, la pagina lo segnala.
+
 ## Modulo IA (Ollama)
-Scarica il modello (una sola volta, circa 6,6 GB; resta nel volume Docker `ollama-data`). Il container `ollama` non ha
-accesso a Internet, quindi il download lo fa il servizio `ollama-pull`, che usa lo stesso volume:
+Il modello si sceglie in Impostazioni (`backend/app/ollama_models.py`): se manca, il backend chiede a `ollama-download` di
+scaricarlo nel volume `ollama-data` e lo attiva a download finito. Fino ad allora resta in uso il precedente. Si scarica un
+modello alla volta; annullando, la parte già scaricata resta su disco fino al riavvio di `ollama-download`.
+
+Per un modello fuori elenco si usa la riga di comando; poi compare in Impostazioni, dove si preme **Usa**:
 ```bash
 docker compose run --rm ollama-pull               # il modello di OLLAMA_MODEL
-docker compose run --rm ollama-pull qwen3:8b      # un altro modello: poi scriverlo in Impostazioni → Modello
+docker compose run --rm ollama-pull qwen3:4b      # un altro modello
 ```
 Controlla che il backend raggiunga Ollama e prova l'endpoint:
 ```bash
@@ -542,6 +572,13 @@ il JSON ha gli stessi campi (camelCase) di `ui/cyberdash/lib/types.ts`, verifica
 | `POST /scans` | `runManualScan()` | `{"target": "192.168.1.20", "profile": "rapida"}` → 202 con l'id del job; IP, CIDR o hostname già noto, solo dentro le sottoreti autorizzate |
 | `GET /scans` | `getActiveScans()` | Scansioni in corso e in coda di ogni tipo, con `progress` (stima, `null` se non ancora nota) e `phase` |
 | `GET /scans/{id}` | `getScanJob()` | `in coda` → `in corso` → `completata` (con `snapshotId`), `fallita` o `interrotta` |
+| `GET /scans/{id}/output` | `getScanOutput()` | Output grezzo di Nikto mentre lavora (ultimi 64 KB). 404 se quella scansione non è in corso |
+| `GET /models` | `getModels()` | Modelli in elenco e installati, con l'avanzamento del download. 503 se Ollama non risponde |
+| `POST /models/use` | `chooseModel()` | `{"model": "qwen3:8b"}`: lo usa; se manca lo scarica e poi lo attiva. 409 se è in corso un altro download, 422 se non è in elenco |
+| `GET /cve`, `POST /cve/check` | `getCveStatus()`, `checkCveUpdates()` | Stato del database CVE; confronto con NVD. 502 se NVD non risponde |
+| `POST /cve/update`, `POST /cve/stop` | `startCveUpdate()`, `stopCveUpdate()` | Avvia (202; 409 se è già in corso) o annulla l'aggiornamento |
+| `POST /chat` | `app/api/chat/route.ts` | `{"subject": "INC-0002", "messages": [{"role": "user", "content": "..."}]}`; `subject` vuoto = tutta la rete. Risposta in streaming, un evento JSON per riga |
+| `POST /models/stop`, `POST /models/remove` | `stopModelDownload()`, `removeModel()` | Annulla il download; cancella un modello (409 mentre sta rispondendo) |
 | `POST /scans/{id}/stop` | `stopScan()` | 202: `interrotta` se era in coda, `in corso` mentre lo scanner la ferma. 404 se sconosciuta, 409 se già terminata |
 | `GET /engine` | `getEngineStatus()` | Stato da heartbeat degli scanner, da Ollama e dalle notifiche: il backend non accede al socket Docker |
 | `POST /notifications/test` | `sendTestEmail()` | `{"target": "a@x.it"}` (vuoto = destinatario salvato): invia subito un'email di prova. 422 configurazione incompleta, 502 errore SMTP |
