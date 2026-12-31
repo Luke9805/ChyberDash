@@ -21,9 +21,10 @@ Figura~\ref{fig:architettura-realizzata} mostra come comunicano.
     Container & Tecnologia & Ruolo \\
     \midrule
     \texttt{scanner-nmap} & Nmap su Alpine Linux & Scansioni periodiche e manuali con rilevamento delle versioni (\texttt{-sV}) \\
-    \texttt{scanner-nikto} & Nikto 2.1.6 su Alpine Linux & Analisi mirata dei soli servizi web nuovi o modificati \\
+    \texttt{scanner-nikto} & Nikto 2.1.6 su Alpine Linux & Analisi mirata dei servizi web: tutti alla prima scansione, poi solo quelli nuovi o modificati \\
     \texttt{backend} & Python 3.12, FastAPI, SQLModel, SQLite & Confronto degli snapshot, pipeline di analisi, correlazione CVE, notifiche, API REST \\
     \texttt{ollama} & Ollama 0.40, modello quantizzato (default \texttt{qwen3.5:9b}) & Valutazione degli incident in linguaggio naturale \\
+    \texttt{ollama-download} & Ollama 0.40 & Servizio di supporto: scarica i modelli scelti dalla dashboard, senza ricevere dati della rete \\
     \texttt{dashboard} & Next.js 16, React 19, TypeScript & Interfaccia web con accesso autenticato \\
     \bottomrule
   \end{tabularx}
@@ -58,15 +59,19 @@ identificativi CPE (RS-1.2). Il confronto avviene per singolo host, rispetto all
 quell'host, anche se proveniente da uno snapshot diverso; in questo modo una scansione manuale di un solo
 indirizzo non fa apparire spenti tutti gli altri. Dal confronto derivano le regole della pipeline:
 \begin{itemize}
+  \item \textbf{Prima scansione:} non c'è un termine di confronto, quindi si analizzano tutte le porte aperte. Una
+        porta già aperta quando il sistema viene installato non è necessariamente sicura.
   \item \textbf{Nessuna variazione:} lo snapshot aggiorna lo storico e l'analisi si ferma, senza Nikto né
         LLM (RS-1.3). Lo stesso vale per porte chiuse e host spenti, che non introducono nuova esposizione.
   \item \textbf{Servizio web nuovo o modificato} (HTTP/HTTPS, anche dietro TLS): viene creato un job per
         Nikto limitato a quell'host e a quella porta (RS-1.4).
   \item \textbf{Servizio non web:} si passa direttamente alla correlazione CVE.
 \end{itemize}
-Per ogni host con servizi nuovi o modificati il backend apre un \emph{incident}, che avanza per fasi
+Per ogni host con servizi da analizzare il backend apre un \emph{incident}, che avanza per fasi
 (Nikto, CVE, LLM, completo). Lo stato è salvato nel database, quindi un riavvio del backend riprende il lavoro
-dal punto in cui si era fermato.
+dal punto in cui si era fermato. Alla prima scansione di una rete estesa i job di Nikto possono restare in coda a lungo:
+il tempo massimo di attesa scatta quindi solo se lo scanner smette di concludere job, non per quelli che aspettano il
+proprio turno.
 
 Le prove sullo stack completo hanno messo in luce un caso da gestire esplicitamente. Quando un servizio è
 sovraccarico, in arresto o protetto da un limite di connessioni, Nmap accetta la connessione ma non riceve
@@ -88,6 +93,11 @@ controllata: l'elenco delle porte controllate è scritto da Nmap nel suo output 
 Lo storico continua a registrare lo spegnimento e la riaccensione dell'host, ma senza aprire incident; le porte
 di un host irraggiungibile non vengono segnate come chiuse, perché non sono state verificate.
 
+Un caso simile riguarda il computer su cui gira la piattaforma. Al risveglio dallo standby la scansione periodica
+in ritardo partiva subito, qualche secondo prima che il Wi-Fi si ricollegasse, e registrava come spenti host che
+erano accesi. Lo script dello scanner ora riconosce la sospensione, perché la sua pausa tra due controlli dura
+molto più del previsto, e attende 15 secondi prima di riprendere.
+
 \subsection{Correlazione con un database CVE locale}
 La specifica iniziale prevedeva di interrogare API pubbliche per le vulnerabilità. In fase di
 implementazione abbiamo scelto un database locale per rispettare alla lettera RNF-4: interrogare un servizio
@@ -95,7 +105,8 @@ esterno con prodotto e versione di ogni servizio scoperto significherebbe trasme
 della rete. Il backend scarica i feed pubblici del National Vulnerability Database~\cite{nvdfeeds} nel formato
 JSON~2.0, uno per anno più un feed delle modifiche recenti, e ne conserva in SQLite solo quanto serve:
 identificativo, punteggio CVSS, descrizione e criteri di applicabilità (prodotto e intervalli di versione).
-Il download è l'unico traffico in uscita del sistema e non contiene alcun dato della rete monitorata.
+A questi si aggiungono i dati del Debian Security Tracker~\cite{debiantracker}, descritti più avanti. Per le
+vulnerabilità questi download sono l'unico traffico in uscita e non contengono alcun dato della rete monitorata.
 
 La correlazione (RS-2.2) parte dal CPE che Nmap associa al servizio, ad esempio
 \url{cpe:/a:igor_sysoev:nginx:1.19.10}, e cerca i criteri NVD con lo stesso prodotto, confrontando la
@@ -103,12 +114,30 @@ versione con quella esatta o con gli estremi degli intervalli. L'XML prodotto da
 codici CVE: i rilievi di Nikto (intestazioni mancanti, file esposti) arricchiscono l'incident ma non sono
 usati per la correlazione.
 
+\paragraph{Pacchetti Debian.}
+Le prove su una rete reale hanno mostrato un limite dei soli dati NVD. Debian corregge le vulnerabilità senza cambiare
+la versione del software: un Raspberry Pi con OpenSSH \texttt{10.0p2 Debian 7+deb13u4} risultava colpito da 29~CVE,
+con punteggio 100 e gravità critica, anche se diverse erano già corrette. Quando il servizio dichiara la revisione del
+pacchetto, il backend confronta quindi ogni CVE con la valutazione di Debian per quella release, ordinando le
+revisioni con le stesse regole di \texttt{dpkg}:
+\begin{itemize}
+  \item le CVE già corrette nella revisione installata, mai presenti nella release o senza conseguenze sulla sicurezza
+        vengono escluse, e l'incident ne riporta l'elenco;
+  \item quelle che Debian non associa al pacchetto vengono escluse solo se pubblicate da almeno 90 giorni, cioè dopo un
+        tempo ragionevole per esaminarle;
+  \item quelle aperte ma classificate come problema minore restano visibili con il loro CVSS e pesano meno nel punteggio;
+  \item tutte le altre mantengono il peso pieno: nel dubbio una CVE non viene mai esclusa.
+\end{itemize}
+Il controllo riguarda OpenSSH, il servizio di cui si legge la revisione dalla rete. Per i pacchetti di una distribuzione il
+report consiglia l'aggiornamento del sistema e non l'installazione della versione indicata da NVD. Gli incident già
+analizzati si possono rivalutare dalla dashboard con i dati aggiornati, senza ripetere Nikto.
+
 \subsection{Punteggio di gravità e valutazione tramite LLM}
 Il punteggio di rischio (0--100) e la gravità sono calcolati dal backend e non dal modello linguistico, che
 potrebbe inventare un numero. La regola è volutamente semplice da spiegare:
 \begin{itemize}
   \item il punteggio vale dieci volte il CVSS più alto, più due punti per ogni altra CVE con CVSS almeno 7, fino
-        a un massimo di dieci punti aggiuntivi;
+        a un massimo di dieci punti aggiuntivi; una CVE minore secondo Debian conta al massimo come un CVSS di 5;
   \item senza CVE, l'esposizione di un servizio nuovo vale 10 punti più 5 per rilievo di Nikto, fino a 45: un
         servizio senza vulnerabilità note resta al più di gravità media;
   \item le fasce di gravità sono quelle del CVSS v3 applicate al punteggio diviso per dieci: critica da 90, alta
@@ -121,7 +150,9 @@ chiamata a Ollama~\cite{ollama} impone uno schema JSON per la risposta (descrizi
 ordinate per priorità), disattiva il ragionamento esteso per contenere i tempi (RNF-1) e mantiene il modello in
 memoria tra un incident e l'altro. Il tempo di inferenza di ogni incident viene salvato, così RNF-1 si
 verifica a ogni esecuzione. Se Ollama non risponde, il backend genera un report di riserva costruito dai soli
-dati strutturati, così l'incident arriva comunque all'amministratore.
+dati strutturati, così l'incident arriva comunque all'amministratore. L'urgenza di ogni azione consigliata viene
+limitata dal backend alla gravità dell'incident, perché nelle prove il modello indicava azioni critiche anche per incident
+di gravità media.
 
 \subsection{Notifiche}
 Quando un incident completo raggiunge la soglia di gravità configurata, il backend invia un'email tramite SMTP
@@ -149,8 +180,8 @@ L'accesso (RS-3.1) richiede nome utente e password:
 Il compose definisce quattro reti con compiti distinti (RNF-5):
 \begin{itemize}
   \item \texttt{interna}, dichiarata \texttt{internal}, cioè senza accesso a Internet: backend, Ollama e dashboard;
-  \item \texttt{uscita}: il solo backend, per i feed NVD e il server SMTP, più il servizio usato una tantum per
-        scaricare i modelli in Ollama;
+  \item \texttt{uscita}: il backend, per i dati di NVD e Debian e per il server SMTP, più un secondo container Ollama che
+        scarica i modelli e non riceve mai dati della rete monitorata;
   \item \texttt{web}: pubblica la dashboard, solo sull'indirizzo locale \texttt{127.0.0.1};
   \item la rete degli scanner, con una sottorete fissa e ridotta, dalla quale si raggiungono le reti da analizzare.
 \end{itemize}
@@ -168,7 +199,9 @@ minimizzazione e limitazione della conservazione del GDPR~\cite{gdpr}. SQLite è
 record eliminati restano leggibili nel file del database, come abbiamo verificato.
 
 \subsection{Dimensione del codice}
-La stima iniziale, basata sui Function Point, prevedeva circa 2\,750 righe di codice Python per il backend. A consuntivo il backend
-ne conta circa 3\,160, escludendo righe vuote, commenti e documentazione: uno scostamento del 15\,\%. A queste
-si aggiungono circa 1\,900 righe di TypeScript per la dashboard e circa 190 righe di script per gli scanner, che
-la stima non considerava, e circa 1\,900 righe di test automatici.
+La stima iniziale, basata sui Function Point, prevedeva circa 2\,750 righe di codice Python per il backend. Al termine delle
+fasi pianificate il backend ne contava circa 3\,160, escludendo righe vuote, commenti e documentazione: uno scostamento
+del 15\,\%. Nella versione finale sono circa 4\,700, perché dopo le fasi sono state aggiunte funzioni che la stima non
+prevedeva, tra cui la chat con il modello, la gestione dei modelli e del database CVE dalla dashboard, il ripristino e
+il controllo sui dati di Debian. A queste si aggiungono circa 3\,200 righe di TypeScript per la dashboard e circa 290 righe di
+script per gli scanner, che la stima non considerava, e circa 3\,100 righe di test automatici.

@@ -1,2 +1,4 @@
 # Con i fine riga di Windows gli script non partono.
 *.sh text eol=lf
+# Nei file .bat servono i fine riga di Windows, o cmd può sbagliare i salti alle etichette.
+*.bat text eol=crlf

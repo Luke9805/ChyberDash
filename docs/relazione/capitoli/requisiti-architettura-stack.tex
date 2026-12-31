@@ -78,7 +78,7 @@ Tabella~\ref{tab:driver} ne hanno determinato le scelte principali.
     Requisito & Esigenza & Decisione \\
     \midrule
     \mbox{RS-1.2}, \mbox{RS-1.3} & Analizzare solo ciò che cambia & Storico persistente degli snapshot; il confronto decide se avviare le fasi successive \\
-    \mbox{RS-1.4} & Limitare il traffico invasivo & Nikto riceve dal backend solo host e porta dei servizi web nuovi o modificati \\
+    \mbox{RS-1.4} & Limitare il traffico invasivo & Nikto riceve dal backend solo host e porta dei servizi web da analizzare: tutti alla prima scansione, poi solo quelli nuovi o modificati \\
     \mbox{RNF-1} & 60~s su hardware consumer & Modello quantizzato; dati già filtrati prima del prompt; punteggio calcolato senza modello \\
     \mbox{RNF-4} & Nessun dato all'esterno & Modello e database CVE locali; Ollama senza accesso a Internet \\
     \mbox{RNF-5} & Isolamento & Reti Docker separate; scanner e backend comunicano solo tramite file \\
@@ -91,8 +91,9 @@ Tabella~\ref{tab:driver} ne hanno determinato le scelte principali.
 \end{table}
 
 \subsection{Architettura dei container}
-Il sistema è composto da cinque container, uno per ciascun componente previsto da RNF-8: i due scanner, il backend, il
-modello linguistico e la dashboard. Il backend è l'unico orchestratore: decide cosa analizzare, conserva
+Il sistema è composto da cinque componenti, ciascuno nel proprio container come previsto da RNF-8: i due scanner, il
+backend, il modello linguistico e la dashboard. A questi si aggiunge un container di servizio, \texttt{ollama-download}, che
+scarica i modelli: in questo modo l'istanza di Ollama che analizza i dati resta senza accesso a Internet. Il backend è l'unico orchestratore: decide cosa analizzare, conserva
 lo stato ed espone le API. Gli altri componenti non si conoscono tra loro. La
 Figura~\ref{fig:architettura-realizzata} mostra i container, le reti e il volume condiviso.
 
@@ -107,7 +108,8 @@ I componenti usano due forme di comunicazione:
 L'elaborazione è una sequenza di fasi in cui ciascuna riduce il lavoro della successiva
 (Figura~\ref{fig:pipeline}). Il confronto elimina le scansioni senza variazioni, Nikto si limita ai servizi web, la
 correlazione seleziona le CVE pertinenti e il modello riceve solo il pacchetto risultante. Le operazioni più
-costose, cioè Nikto e l'inferenza, vengono quindi eseguite il meno possibile.
+costose, cioè Nikto e l'inferenza, vengono quindi eseguite il meno possibile. Fa eccezione la prima scansione, che
+analizza tutte le porte aperte perché non esiste ancora uno stato con cui confrontarle.
 
 \input{figure/pipeline}
 

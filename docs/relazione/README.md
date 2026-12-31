@@ -14,7 +14,7 @@ La specifica completa dei requisiti e l'analisi dei costi non ne fanno più part
 | `capitoli/verifica.tex` | §7 Verifica e risultati: metodo, scenario, tabelle RS e RNF con le misure, problemi trovati |
 | `capitoli/limiti.tex` | §8 Limiti e sviluppi futuri |
 | `capitoli/conclusioni.tex` | §9 Conclusioni |
-| `bibliografia-aggiunte.bib` | 8 voci delle sezioni 4–9, già unite in `../Bibliografia_cyberdash.bib` (Nmap, NVD, Ollama, GDPR, SQLite, Docker, ISO 29148, ISO 25010) |
+| `bibliografia-aggiunte.bib` | 9 voci delle sezioni 4–9, già unite in `../Bibliografia_cyberdash.bib` (Nmap, NVD, Debian, Ollama, GDPR, SQLite, Docker, ISO 29148, ISO 25010) |
 | `prova-compilazione.tex` | Documento minimo che compila solo le sezioni nuove; serve a controllarle, non va copiato |
 
 ## Compilare il documento
