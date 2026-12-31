@@ -25,10 +25,11 @@ Il file `.env` **non serve**: i valori predefiniti vanno bene per iniziare.
 ```bash
 git clone https://github.com/Luke9805/ChyberDash.git
 cd ChyberDash
-./run.sh
+./run.sh          # su Windows: .\run.bat
 ```
 La prima volta richiede alcuni minuti. Lo script controlla Docker, costruisce e avvia tutto, aspetta che i servizi siano pronti e
-alla fine elenca cosa resta da configurare. Su Windows eseguilo da WSL o Git Bash. Senza script: `docker compose up -d --build`.
+alla fine elenca cosa resta da configurare. Su Windows `run.bat` fa le stesse cose da Prompt
+dei comandi, PowerShell o con un doppio clic: basta che Docker Desktop sia aperto. Senza script: `docker compose up -d --build`.
 
 ### 2. Crea l'amministratore
 Apri <http://127.0.0.1:3000> e scegli nome utente e password (almeno 12 caratteri). Fallo subito: finché
@@ -93,8 +94,8 @@ intera la prima analisi può durare ore, ma i risultati arrivano in **Incident**
 |---|---|
 | Aprire la dashboard | <http://127.0.0.1:3000> |
 | Fermare CyberDash | `docker compose stop` |
-| Riavviarlo | `./run.sh` ([altri modi](#avvio-arresto-e-riavvio)) |
-| Aggiornarlo | `git pull`, poi `./run.sh`. Dati e impostazioni restano |
+| Riavviarlo | `./run.sh`, su Windows `.\run.bat` ([altri modi](#avvio-arresto-e-riavvio)) |
+| Aggiornarlo | `git pull`, poi `./run.sh` (Windows: `.\run.bat`). Dati e impostazioni restano |
 | Aggiornare le CVE (almeno una volta a settimana) | **Impostazioni → Vulnerabilità note → Controlla aggiornamenti** |
 | Ricalcolare un incident con i dati aggiornati | **Incident → Rivaluta**: rifà CVE, punteggio e report, senza ripetere Nikto |
 | Capire meglio un incident o una porta | Scheda **Chiedi al modello**: scegli l'argomento e scrivi la domanda ([dettagli](#chiedi-al-modello)) |
@@ -107,7 +108,7 @@ intera la prima analisi può durare ore, ma i risultati arrivano in **Incident**
 
 ### Avvio, arresto e riavvio
 `./run.sh` va bene in ogni caso: prima installazione, dopo `docker compose stop`, dopo `git pull` o una modifica al `.env`.
-I dati in `data/` e i modelli non vengono toccati.
+I dati in `data/` e i modelli non vengono toccati. Su Windows vale lo stesso per `.\run.bat`, tranne `--rete-host` (solo Linux).
 
 | Situazione | Cosa succede o cosa fare |
 |---|---|
@@ -142,7 +143,7 @@ Il file `.env` è **facoltativo**: senza, valgono i default della tabella e l'am
 Serve solo per cambiare porte, sottorete o modello iniziale, o per l'invio delle email. Per usarlo:
 ```bash
 cp .env.example .env      # poi modificare i valori che servono
-./run.sh                  # applica le modifiche
+./run.sh                  # applica le modifiche (Windows: .\run.bat)
 ```
 `.env` non va su git. Le variabili:
 
