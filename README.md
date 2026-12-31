@@ -23,8 +23,8 @@ Il file `.env` **non serve**: i valori predefiniti vanno bene per iniziare.
 
 ### 1. Scarica e avvia
 ```bash
-git clone https://github.com/Luke9805/ChyberDash.git
-cd ChyberDash
+git clone https://github.com/Luke9805/CyberDash.git
+cd CyberDash
 ./run.sh          # su Windows: .\run.bat
 ```
 La prima volta richiede alcuni minuti. Lo script controlla Docker, costruisce e avvia tutto, aspetta che i servizi siano pronti e
