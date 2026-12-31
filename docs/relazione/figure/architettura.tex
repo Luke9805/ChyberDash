@@ -18,9 +18,11 @@
     \node[box, right=16mm of admin] (dash) {\texttt{dashboard}\\Next.js};
     \node[box, right=of dash] (backend) {\texttt{backend}\\FastAPI + SQLite};
     \node[box, right=of backend] (ollama) {\texttt{ollama}\\LLM locale};
-    % In alto: unico traffico in uscita (rete "uscita")
-    \node[ext, above=12mm of backend] (nvd) {Feed CVE di NVD\\(solo download)};
+    % In alto: traffico in uscita del backend (rete "uscita")
+    \node[ext, above=12mm of backend] (nvd) {Dati CVE di NVD e Debian\\(solo download)};
     \node[ext, above=12mm of ollama] (smtp) {Server SMTP};
+    % Secondo Ollama: scarica i modelli e non riceve dati della rete
+    \node[box, below=12mm of ollama] (pull) {\texttt{ollama-download}\\scarica i modelli\\da Internet};
     % In basso: volume condiviso e scanner
     \node[vol, below=12mm of backend] (data) {volume\\\texttt{./data}};
     \node[box, left=24mm of data] (nmap) {\texttt{scanner-nmap}};
@@ -30,6 +32,7 @@
     \draw[flow] (admin) -- node[above, lab] {HTTP} (dash);
     \draw[flow] (dash) -- node[above, lab] {API} (backend);
     \draw[flow] (backend) -- node[above, lab] {incident} (ollama);
+    \draw[flow] (pull) -- node[pos=0.35, right, lab] {solo i modelli} (ollama);
     \draw[flow] (backend) -- node[left, lab] {feed} (nvd);
     \draw[flow] (backend.north east) -- node[pos=0.7, above left, lab] {email} (smtp.south west);
     \draw[file] (backend) -- node[pos=0.62, right, lab] {database, job, XML} (data);

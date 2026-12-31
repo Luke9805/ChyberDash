@@ -91,8 +91,9 @@ Tabella~\ref{tab:driver} ne hanno determinato le scelte principali.
 \end{table}
 
 \subsection{Architettura dei container}
-Il sistema è composto da cinque container, uno per ciascun componente previsto da RNF-8: i due scanner, il backend, il
-modello linguistico e la dashboard. Il backend è l'unico orchestratore: decide cosa analizzare, conserva
+Il sistema è composto da cinque componenti, ciascuno nel proprio container come previsto da RNF-8: i due scanner, il
+backend, il modello linguistico e la dashboard. A questi si aggiunge un container di servizio, \texttt{ollama-download}, che
+scarica i modelli: in questo modo l'istanza di Ollama che analizza i dati resta senza accesso a Internet. Il backend è l'unico orchestratore: decide cosa analizzare, conserva
 lo stato ed espone le API. Gli altri componenti non si conoscono tra loro. La
 Figura~\ref{fig:architettura-realizzata} mostra i container, le reti e il volume condiviso.
 

@@ -24,6 +24,7 @@ Figura~\ref{fig:architettura-realizzata} mostra come comunicano.
     \texttt{scanner-nikto} & Nikto 2.1.6 su Alpine Linux & Analisi mirata dei servizi web: tutti alla prima scansione, poi solo quelli nuovi o modificati \\
     \texttt{backend} & Python 3.12, FastAPI, SQLModel, SQLite & Confronto degli snapshot, pipeline di analisi, correlazione CVE, notifiche, API REST \\
     \texttt{ollama} & Ollama 0.40, modello quantizzato (default \texttt{qwen3.5:9b}) & Valutazione degli incident in linguaggio naturale \\
+    \texttt{ollama-download} & Ollama 0.40 & Servizio di supporto: scarica i modelli scelti dalla dashboard, senza ricevere dati della rete \\
     \texttt{dashboard} & Next.js 16, React 19, TypeScript & Interfaccia web con accesso autenticato \\
     \bottomrule
   \end{tabularx}
@@ -198,7 +199,9 @@ minimizzazione e limitazione della conservazione del GDPR~\cite{gdpr}. SQLite è
 record eliminati restano leggibili nel file del database, come abbiamo verificato.
 
 \subsection{Dimensione del codice}
-La stima iniziale, basata sui Function Point, prevedeva circa 2\,750 righe di codice Python per il backend. A consuntivo il backend
-ne conta circa 3\,160, escludendo righe vuote, commenti e documentazione: uno scostamento del 15\,\%. A queste
-si aggiungono circa 1\,900 righe di TypeScript per la dashboard e circa 190 righe di script per gli scanner, che
-la stima non considerava, e circa 1\,900 righe di test automatici.
+La stima iniziale, basata sui Function Point, prevedeva circa 2\,750 righe di codice Python per il backend. Al termine delle
+fasi pianificate il backend ne contava circa 3\,160, escludendo righe vuote, commenti e documentazione: uno scostamento
+del 15\,\%. Nella versione finale sono circa 4\,700, perché dopo le fasi sono state aggiunte funzioni che la stima non
+prevedeva, tra cui la chat con il modello, la gestione dei modelli e del database CVE dalla dashboard, il ripristino e
+il controllo sui dati di Debian. A queste si aggiungono circa 3\,200 righe di TypeScript per la dashboard e circa 290 righe di
+script per gli scanner, che la stima non considerava, e circa 3\,100 righe di test automatici.

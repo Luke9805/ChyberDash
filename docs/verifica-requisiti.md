@@ -2,12 +2,37 @@
 
 Prove eseguite l'11/12/2026 sullo stack completo in Docker Compose (v5.8.1), dal ramo `feat/e2e`.
 
-**Macchina:** Intel Core i7-10750H (6 core, 12 thread), 15 GB di RAM, Linux, **solo CPU** (nessuna GPU).
+**Macchina:** Intel Core i7-10750H (6 core, 12 thread), 15 GB di RAM, Linux. C'è anche una NVIDIA RTX 3060
+da 6 GB, che la configurazione predefinita non usa: le prove sono fatte **solo con la CPU**, salvo dove indicato.
 
 **Modello LLM:** `qwen3:0.6b`; vedi RNF-1 per il modello di default.
 
 Risultati grezzi: [risultati-e2e-2026-12-11.json](risultati-e2e-2026-12-11.json). Per ripetere le prove:
 [e2e/README.md](../e2e/README.md).
+
+## Aggiornamento del 31/12/2026
+Prova ripetuta sulla versione finale (`cc06869`): stessa macchina, `qwen3:0.6b` solo su CPU, dati puliti. **35/35 controlli in 301 s**,
+risultati grezzi in [risultati-e2e-2026-12-31.json](risultati-e2e-2026-12-31.json).
+
+| Misura | Risultato del 31/12 |
+|---|---|
+| RNF-1, `qwen3:0.6b` | 18,5 s e 19,9 s; 32,8 s per l'incident più pesante della prima scansione (limite 60 s) |
+| RNF-2, risposta del server | vista principale: mediana 77 ms, p95 117 ms; altre pagine: p95 ≤ 195 ms (limite 2 s) |
+| RNF-6 | processi di nuovo attivi in 0,2-1,1 s; backend e dashboard utilizzabili dopo 1,8 s e 1,2 s |
+| Test del backend | 340 superati |
+
+**Modello di default, `qwen3.5:9b`.** Misurato lo stesso giorno in una prova separata, con la GPU resa disponibile al container
+di Ollama (non è la configurazione predefinita): 59% del modello su GPU, 41% su CPU, circa 8 token/s.
+
+| Prova | Inferenza |
+|---|---|
+| Tre incident, modello già in memoria | 33,5 s, 35,5 s e 38,7 s |
+| nginx 1.19.10 (6 CVE, 4 rilievi Nikto), rivalutato tre volte con il PC scarico | 38,3 s, 41,5 s e 39,0 s |
+| Stesso incident, con un'altra operazione pesante in corso sul PC | 65,7 s, oltre il limite |
+| Prima richiesta, con il caricamento del modello | nessuna risposta entro 180 s; riuscita al secondo tentativo |
+
+Solo su CPU il modello di default resta da misurare. In questa prova lo scenario, senza gli arresti anomali, ha superato 28 controlli
+su 29: quello fallito è la misura da 65,7 s.
 
 ## Aggiornamento del 27/12/2026
 Prova ripetuta dal commit `92f613a`, dopo l'aggiunta della barra di progresso e del blocco delle scansioni: stessa
@@ -69,7 +94,7 @@ macchina, stesso modello `qwen3:0.6b`, dati puliti. **35/35 controlli in 250 s**
 | INC-0002 (PostgreSQL, 8 CVE) | `qwen3:0.6b` | 19,0 s |
 | Tutte le esecuzioni (Fasi 10 e 12) | `qwen3:0.6b` | 5,6–19,0 s |
 
-**Da completare: misura con `qwen3.5:9b`, il modello di default.** Su questa macchina non l'abbiamo misurato: servono circa
+**Da completare: misura con `qwen3.5:9b`, il modello di default, solo su CPU** (con la GPU vedi l'aggiornamento del 31/12). Su questa macchina non l'abbiamo misurato: servono circa
 7 GB di RAM libera e ne erano disponibili circa 6. Comando:
 ```bash
 docker compose run --rm ollama-pull qwen3.5:9b
@@ -135,8 +160,8 @@ da Docker (`FinishedAt` → `StartedAt`).
 - La pulizia automatica è attiva; nella Fase 11 è stata verificata con dati di 120 giorni (vedi `backend/app/retention.py`).
 
 ### RNF-8, RNF-9: un container per componente, distribuzione con Docker Compose
-Cinque container indipendenti (Nmap, Nikto, backend, Ollama, dashboard), più Mailpit solo per le prove; tutto in
-`docker-compose.yml`, avviato con un solo `docker compose up`.
+Cinque componenti in container indipendenti (Nmap, Nikto, backend, Ollama, dashboard), più un container di servizio che
+scarica i modelli (`ollama-download`) e Mailpit solo per le prove; tutto in `docker-compose.yml`, avviato con un solo `docker compose up`.
 
 ### Da verificare a parte
 - **RNF-7 (Linux e Windows senza modifiche):** avviare lo stack con Docker Desktop su Windows e lanciare
