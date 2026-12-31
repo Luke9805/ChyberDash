@@ -246,3 +246,4 @@ docs/**/*.out
 docs/**/*.pdf
 docs/**/*.synctex.gz
 docs/**/*.toc
+docs/**/*.pptx
