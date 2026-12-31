@@ -76,7 +76,7 @@ locale la dashboard è servita in HTTP, per l'accesso dalla rete serve un proxy 
     RNF-1 & Inferenza $\leq 60$~s per incident & 10,6~s e 19,0~s con \texttt{qwen3:0.6b} (5,6--19,0~s in tutte le esecuzioni) & \checkmark$^{*}$ \\
     RNF-2 & Vista principale entro 2~s nel 95\,\% delle richieste & 95° percentile: 84~ms sul server (100 richieste); 391~ms nel browser fino ai dati visibili (100 aperture) & \checkmark \\
     RNF-3 & Incident e mitigazioni entro 1 minuto & 1 clic dalla Panoramica; mitigazioni visibili 359~ms dopo il clic & \checkmark$^{\dagger}$ \\
-    RNF-4 & Nessun dato verso servizi esterni & Ollama senza accesso a Internet; unico traffico in uscita: download dei feed NVD & \checkmark \\
+    RNF-4 & Nessun dato verso servizi esterni & Ollama senza accesso a Internet; in uscita solo i download pubblici (dati sulle CVE, modelli) e le email configurate & \checkmark \\
     RNF-5 & Rete interna isolata & Dagli scanner, backend e Ollama irraggiungibili per nome e per indirizzo & \checkmark$^{\ddagger}$ \\
     RNF-6 & Riavvio entro 10~s senza perdita dello storico & Processo riavviato in 0,2~s per ogni container; backend e dashboard di nuovo utilizzabili in 1,2~s e 1,0~s; storico intatto & \checkmark \\
     RNF-7 & Linux e Windows senza modifiche & Verificato su Linux & da completare \\
@@ -137,3 +137,20 @@ corretti prima della consegna:
   \item \textbf{Sottorete troppo ampia.} La rete automatica di Docker è una /16 e autorizzarla avrebbe avviato
         una scansione di 65\,536 indirizzi. Ora la sottorete degli scanner è fissa e ridotta.
 \end{itemize}
+
+\paragraph{Prove successive su una rete reale.}
+Dopo la prova end-to-end la piattaforma è stata usata su una rete domestica. Ne sono derivate altre correzioni,
+descritte nella Sezione~\ref{sec:implementazione}:
+\begin{itemize}
+  \item \textbf{Porte già aperte non analizzate.} La prima scansione serviva solo da riferimento, quindi un servizio
+        vulnerabile già presente non veniva controllato. Ora analizza tutte le porte aperte.
+  \item \textbf{Gravità sovrastimata.} Un Raspberry Pi con OpenSSH di Debian otteneva 100 punti (gravità critica) per
+        29~CVE. Con i dati di Debian 10 vengono escluse, le altre 19 risultano minori e il punteggio scende a 50 (media).
+  \item \textbf{Host accesi segnati come spenti.} La scansione partiva al risveglio del computer prima che la rete fosse
+        disponibile. Ora lo scanner attende 15 secondi.
+  \item \textbf{Scadenza dei job in coda.} Con molti servizi web gli ultimi job di Nikto sarebbero scaduti prima del loro
+        turno. Ora scadono solo se lo scanner non ne conclude più.
+\end{itemize}
+Queste correzioni sono coperte da test automatici, saliti a 340, tranne l'attesa dopo lo standby, provata sospendendo il
+container dello scanner. La prova end-to-end e le misure delle tabelle precedenti si riferiscono alla versione anteriore
+e non sono state ripetute.

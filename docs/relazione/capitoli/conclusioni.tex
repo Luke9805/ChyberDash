@@ -2,7 +2,7 @@
 \label{sec:conclusioni}
 
 CyberDash realizza la pipeline proposta in questo documento: scansione periodica con Nmap, confronto tra
-snapshot, analisi mirata con Nikto solo sui servizi web cambiati, correlazione con un database CVE locale,
+snapshot, analisi mirata con Nikto sui servizi web (tutti alla prima scansione, poi solo quelli cambiati), correlazione con un database CVE locale,
 valutazione da parte di un modello linguistico eseguito in locale, notifica sopra soglia e una dashboard ad
 accesso autenticato. Tutti i requisiti funzionali sono stati verificati con una prova automatica sull'intero
 sistema in esecuzione. Anche i requisiti non funzionali misurabili sono rispettati, con ampio margine:
